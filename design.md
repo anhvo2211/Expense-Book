@@ -1,0 +1,669 @@
+# Spending Tracker: Design
+
+Status: draft, 2026-12-03. Database: Supabase (Postgres 15+).
+
+## 1. Goal
+
+A mobile spending tracker whose real showpiece is the data layer: a normalized Supabase Postgres database with Row Level Security, atomic money functions, and a pipeline that turns app data into a star schema for analytics. Every app feature was picked because it exercises a specific database skill.
+
+| Internship requirement | How this project covers it |
+| --- | --- |
+| SQL | Calendar totals, balances, who-owes-whom, share calculation with window functions, RLS policies |
+| Database / warehouse | Supabase Postgres for the app (OLTP) + an `analytics` star schema (and optionally S3 + Athena) |
+| Schema design: normalization, relational vs dimensional | 3NF app schema (section 5), star schema built from it (section 10) |
+| Data transformation | Textract JSON turned into item rows; nightly OLTP-to-star transform |
+| Scripting language | Python for ETL, data quality checks and the fake-data generator |
+| JSON/NoSQL vs relational | Raw OCR kept as `jsonb` (schema-on-read); clean rows relational (schema-on-write) |
+| AWS (preferred) | Textract for OCR; optional analytics path on S3, Lambda, Athena, QuickSight |
+| Pipelines / ETL (preferred) | Incremental, scheduled, with data-quality gates |
+| Optimizing SQL on large data (preferred) | Millions of generated rows, `explain analyze`, indexes, partitioning |
+| Data visualization (preferred) | Dashboard on the star schema |
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+  App["Mobile app<br/>React Native + Expo"]
+  subgraph Supabase
+    Auth["Auth"]
+    API["PostgREST API<br/>tables (read) + RPC (write)"]
+    DB[("Postgres<br/>public schema, 3NF<br/>RLS on every table")]
+    Store["Storage<br/>private bucket: receipts"]
+    Fn["Edge Function<br/>scan-receipt"]
+    AN[("analytics schema<br/>star schema")]
+  end
+  TX["AWS Textract<br/>AnalyzeExpense"]
+  ETL["Optional AWS path<br/>Python on Lambda, S3 Parquet, Athena"]
+  Dash["Dashboard<br/>Metabase or QuickSight"]
+
+  App --> Auth
+  App --> API --> DB
+  App -- "upload photo" --> Store
+  App -- "invoke" --> Fn
+  Fn --> Store
+  Fn --> TX
+  Fn -- "ocr_raw + draft items" --> DB
+  DB -- "pg_cron nightly ELT" --> AN
+  DB -. "read-only role" .-> ETL
+  AN --> Dash
+  ETL --> Dash
+```
+
+| Component | Choice | Notes |
+| --- | --- | --- |
+| Mobile | React Native + Expo, `supabase-js` | One codebase for iOS and Android |
+| Auth | Supabase Auth | A trigger creates the `profiles` row on sign-up |
+| API | Supabase PostgREST | Clients read tables; all money writes go through RPC functions |
+| Database | Supabase Postgres | Migrations in `supabase/migrations`, tests with pgTAP |
+| Files | Supabase Storage | Private bucket; signed URLs for display |
+| OCR | Edge Function calling AWS Textract AnalyzeExpense | AWS credentials stored as Edge Function secrets |
+| Analytics | `analytics` schema refreshed by `pg_cron`; optional AWS pipeline | `analytics` is not exposed through the API |
+
+## 3. App flow
+
+```mermaid
+flowchart TD
+  S[Sign up / Log in] --> W[Add first account<br/>type + opening balance] --> H[Home<br/>net worth, month total, debts]
+  H --> AC[Accounts] --> AT[Custom types<br/>asset or liability]
+  H --> C[Calendar] --> D[Day view] --> E[Expense detail]
+  H --> A[Add expense] --> SC[Scan receipt - optional] --> RV[Review items] --> SH[Share items] --> WP[Who paid? Save]
+  H --> T[Transfer] --> PA[Pick accounts] --> CF[Confirm]
+  H --> O[Owe / Owed] --> PD[Person detail] --> SU[Settle up]
+  H --> I[Insights] --> BC[By category] --> TR[Trends]
+```
+
+| Flow | What the user does | What the database does |
+| --- | --- | --- |
+| Sign up | Email + password, then adds a first account (type, name, opening balance) | Trigger inserts `profiles`; `create_wallet` inserts an `accounts` row and an opening transaction against the system External account |
+| Home | Sees net worth (assets minus liabilities), this month's spending, and what friends owe or are owed | Net worth query (section 8) |
+| Accounts | Adds, renames or archives accounts; creates custom types, each marked asset or liability | `create_wallet`, `create_account_type`, `archive_account` (only at zero balance) |
+| Add expense | Amount, category, wallet, date (prefilled when started from a calendar day), optional scan and split | `create_expense` RPC: 1 transaction, items, item splits, expense splits, ledger entries, all in one database transaction |
+| Calendar | Month grid shaded by daily total; tap a day, then an expense | Read-only: calendar query (section 8) |
+| Transfer | Pick from and to account (own accounts), amount, note. Paying a credit card bill or repaying an Owe account is a transfer | `create_transfer` RPC: 1 transaction + 2 ledger entries (-X, +X); not counted as spending |
+| Owe / Owed | List of people with net amounts; tap a person; Settle up | Reads `v_pairwise_balances`; `settle_up` RPC moves money to the friend's default wallet and records a settlement |
+| Insights | Category breakdown and trends | Reads the `analytics` schema through a `security definer` RPC that only returns the caller's rows |
+
+## 4. Scan and split flow
+
+```mermaid
+flowchart LR
+  A[Scan receipt] --> B[OCR fills table<br/>store, date, items, tax, total] --> C[Review table<br/>fix low-confidence cells] --> D[Pick people]
+  D --> E[Assign each item<br/>All / Some / None] --> F[Who paid?<br/>Me / A friend] --> G[Shares computed] --> H[Save]
+```
+
+1. **Scan.** The app uploads the photo to `receipts/{user_id}/{uuid}.jpg` and inserts an `attachments` row (`transaction_id` is NULL until Save, `ocr_status = 'pending'`).
+2. **OCR.** The app calls the `scan-receipt` Edge Function with the `attachment_id`. The function downloads the image, calls Textract AnalyzeExpense, saves the full response to `attachments.ocr_raw`, and returns a draft: merchant name and address, date, subtotal, tax, tip, total and line items with confidence scores.
+3. **Review.** The draft is shown as an editable table. Cells below 90% confidence are highlighted (the threshold is a constant to tune). Save is blocked until items + tax + tip = total.
+4. **Pick people.** Friends or a group; the user is always included.
+5. **Assign.** Each row gets **All** (everyone picked), **Some** (choose people) or **None** (only the user). An item is split equally among the people on it.
+6. **Who paid.** **Me**: the others owe the user. **A friend**: pick which friend; everyone else, including the user, owes them. This sets `transactions.paid_by`.
+7. **Shares.** Each person's share = their items + tax and tip in proportion to their items. The shares are rounded to the cent by largest remainder so they sum exactly to the total.
+8. **Save.** One `create_expense` call writes everything atomically.
+
+Worked example: Alice shares a Trader Joe's receipt with Bob and Carol.
+
+| Item | Amount ($) | Shared with |
+| --- | --- | --- |
+| Milk | 4.00 | All |
+| Bananas (5) | 2.00 | All |
+| Shampoo | 9.00 | None (Alice only) |
+| Chips | 5.00 | Some: Alice, Bob |
+| Subtotal / Tax / Total | 20.00 / 1.60 / 21.60 | |
+
+| Person | Items ($) | Tax ($) | Share ($) | Result if Alice paid |
+| --- | --- | --- | --- | --- |
+| Alice | 13.50 | 1.08 | 14.58 | Paid 21.60 |
+| Bob | 4.50 | 0.36 | 4.86 | Owes Alice 4.86 |
+| Carol | 2.00 | 0.16 | 2.16 | Owes Alice 2.16 |
+
+Rows written: 1 `attachments` (linked), 1 `merchants` (found or created), 1 `transactions`, 4 `transaction_items`, 9 `item_splits`, 3 `expense_splits`, and 2 `ledger_entries` (Alice Wallet -21.60, External +21.60).
+
+If a friend paid, no ledger entries are written. The expense only creates debts, and money moves later through `settle_up`.
+
+## 5. Data model (public schema, 3NF)
+
+```mermaid
+erDiagram
+  PROFILES ||--o{ ACCOUNTS : owns
+  ACCOUNT_TYPES ||--o{ ACCOUNTS : classifies
+  PROFILES ||--o{ ACCOUNT_TYPES : "custom types"
+  PROFILES ||--o{ TRANSACTIONS : "paid_by"
+  MERCHANTS ||--o{ TRANSACTIONS : "where"
+  CATEGORIES ||--o{ TRANSACTIONS : categorizes
+  CATEGORIES ||--o{ CATEGORIES : parent
+  GROUPS ||--o{ TRANSACTIONS : "shared in"
+  TRANSACTIONS ||--|{ LEDGER_ENTRIES : posts
+  ACCOUNTS ||--o{ LEDGER_ENTRIES : "moves money"
+  TRANSACTIONS ||--o{ ATTACHMENTS : has
+  TRANSACTIONS ||--o{ TRANSACTION_ITEMS : contains
+  TRANSACTION_ITEMS ||--o{ ITEM_SPLITS : "shared by"
+  TRANSACTIONS ||--|{ EXPENSE_SPLITS : "split into"
+  PROFILES ||--o{ EXPENSE_SPLITS : owes
+  PROFILES ||--o{ GROUP_MEMBERS : joins
+  GROUPS ||--o{ GROUP_MEMBERS : has
+  PROFILES ||--o{ FRIENDSHIPS : has
+  TRANSACTIONS ||--o| SETTLEMENTS : records
+```
+
+### 5.1 Types
+
+```sql
+create type public.account_nature    as enum ('asset', 'liability');
+create type public.txn_type          as enum ('expense', 'income', 'transfer', 'settlement');
+create type public.split_method      as enum ('equal', 'exact', 'percent', 'by_item');
+create type public.attachment_kind   as enum ('receipt', 'item');
+create type public.ocr_status        as enum ('none', 'pending', 'done', 'failed');
+create type public.item_source       as enum ('manual', 'ocr');
+create type public.friendship_status as enum ('pending', 'accepted', 'blocked');
+```
+
+### 5.2 Tables
+
+```sql
+-- People ---------------------------------------------------------------
+create table public.profiles (
+  user_id       uuid primary key references auth.users(id) on delete cascade,
+  display_name  text not null,
+  email         text unique,
+  home_currency char(3) not null default 'USD',
+  created_at    timestamptz not null default now()
+);
+
+create table public.friendships (
+  user_id    uuid not null references public.profiles(user_id) on delete cascade,
+  friend_id  uuid not null references public.profiles(user_id) on delete cascade,
+  status     public.friendship_status not null default 'pending',
+  created_at timestamptz not null default now(),
+  primary key (user_id, friend_id),
+  check (user_id <> friend_id)
+);
+
+create table public.groups (
+  group_id   bigint generated always as identity primary key,
+  name       text not null,
+  created_by uuid not null references public.profiles(user_id),
+  created_at timestamptz not null default now()
+);
+
+create table public.group_members (
+  group_id  bigint not null references public.groups(group_id) on delete cascade,
+  user_id   uuid   not null references public.profiles(user_id) on delete cascade,
+  joined_at timestamptz not null default now(),
+  primary key (group_id, user_id)
+);
+
+-- Money containers -----------------------------------------------------
+create table public.account_types (
+  account_type_id bigint generated always as identity primary key,
+  user_id         uuid references public.profiles(user_id) on delete cascade,  -- NULL = built-in
+  name            text not null,
+  nature          public.account_nature not null,   -- liability balances count against net worth
+  icon            text,
+  sort_order      int not null default 0,
+  unique nulls not distinct (user_id, name)
+);
+
+-- built-in types, seeded in the same migration
+insert into public.account_types (name, nature, sort_order) values
+  ('Cash',        'asset',     1),
+  ('Debit Card',  'asset',     2),
+  ('Saving',      'asset',     3),
+  ('Credit Card', 'liability', 4),
+  ('Owe',         'liability', 5);
+
+create table public.accounts (
+  account_id      bigint generated always as identity primary key,
+  user_id         uuid references public.profiles(user_id) on delete cascade,  -- NULL = system External account
+  account_type_id bigint references public.account_types(account_type_id),     -- NULL only for External
+  name            text not null,
+  currency        char(3) not null default 'USD',
+  credit_limit    numeric(12,2) check (credit_limit is null or credit_limit > 0),  -- credit cards only
+  is_default      boolean not null default false,
+  is_archived     boolean not null default false,
+  created_at      timestamptz not null default now(),
+  unique nulls not distinct (user_id, name),
+  check ((user_id is null) = (account_type_id is null))
+);
+-- at most one default wallet per user (partial unique index)
+create unique index accounts_one_default on public.accounts (user_id) where is_default;
+
+create table public.categories (
+  category_id bigint generated always as identity primary key,
+  user_id     uuid references public.profiles(user_id) on delete cascade,  -- NULL = built-in
+  parent_id   bigint references public.categories(category_id),
+  name        text not null,
+  unique nulls not distinct (user_id, parent_id, name)
+);
+
+create table public.merchants (
+  merchant_id     bigint generated always as identity primary key,
+  name            text not null,          -- as printed: "TRADER JOE'S #552"
+  normalized_name text not null,          -- cleaned: "trader joe's"
+  address         text,
+  created_at      timestamptz not null default now(),
+  unique nulls not distinct (normalized_name, address)
+);
+
+-- Money events ---------------------------------------------------------
+create table public.transactions (
+  transaction_id bigint generated always as identity primary key,
+  txn_type       public.txn_type not null,
+  paid_by        uuid not null references public.profiles(user_id),
+  created_by     uuid not null references public.profiles(user_id),
+  occurred_on    date not null,                       -- user's local date
+  merchant_id    bigint references public.merchants(merchant_id),
+  category_id    bigint references public.categories(category_id),
+  group_id       bigint references public.groups(group_id),
+  description    text,
+  subtotal       numeric(12,2),
+  tax_amount     numeric(12,2) not null default 0 check (tax_amount >= 0),
+  tip_amount     numeric(12,2) not null default 0 check (tip_amount >= 0),
+  total_amount   numeric(12,2) not null check (total_amount > 0),
+  currency       char(3) not null default 'USD',
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  check (subtotal is null or subtotal + tax_amount + tip_amount = total_amount)
+);
+
+create table public.ledger_entries (
+  entry_id       bigint generated always as identity primary key,
+  transaction_id bigint not null references public.transactions(transaction_id) on delete cascade,
+  account_id     bigint not null references public.accounts(account_id),
+  amount         numeric(12,2) not null check (amount <> 0)   -- negative = money out
+);
+
+create table public.attachments (
+  attachment_id  bigint generated always as identity primary key,
+  uploaded_by    uuid not null references public.profiles(user_id),
+  transaction_id bigint references public.transactions(transaction_id) on delete cascade, -- NULL until Save
+  storage_path   text not null unique,                    -- receipts/{user_id}/{uuid}.jpg
+  kind           public.attachment_kind not null default 'receipt',
+  ocr_status     public.ocr_status not null default 'none',
+  ocr_raw        jsonb,                                   -- full Textract response
+  uploaded_at    timestamptz not null default now()
+);
+
+create table public.transaction_items (
+  item_id        bigint generated always as identity primary key,
+  transaction_id bigint not null references public.transactions(transaction_id) on delete cascade,
+  name           text not null,
+  quantity       numeric(10,3) not null default 1 check (quantity > 0),
+  unit_price     numeric(12,2) not null,                  -- negative allowed for discounts
+  line_total     numeric(12,2) generated always as (round(quantity * unit_price, 2)) stored,
+  category_id    bigint references public.categories(category_id),
+  source         public.item_source not null default 'manual',
+  ocr_confidence numeric(5,2)                             -- 0 to 100, NULL for manual
+);
+
+-- Sharing --------------------------------------------------------------
+create table public.item_splits (            -- input: who shares each item
+  item_id bigint not null references public.transaction_items(item_id) on delete cascade,
+  user_id uuid   not null references public.profiles(user_id),
+  primary key (item_id, user_id)
+);
+
+create table public.expense_splits (         -- output: each person's rounded share
+  transaction_id bigint not null references public.transactions(transaction_id) on delete cascade,
+  user_id        uuid   not null references public.profiles(user_id),
+  share_amount   numeric(12,2) not null check (share_amount >= 0),
+  split_method   public.split_method not null default 'equal',
+  primary key (transaction_id, user_id)
+);
+
+create table public.settlements (
+  settlement_id  bigint generated always as identity primary key,
+  from_user      uuid not null references public.profiles(user_id),
+  to_user        uuid not null references public.profiles(user_id),
+  amount         numeric(12,2) not null check (amount > 0),
+  transaction_id bigint not null unique references public.transactions(transaction_id),
+  created_at     timestamptz not null default now(),
+  check (from_user <> to_user)
+);
+```
+
+Fifteen tables. `account_types` is a table rather than an enum because users add their own types. `item_splits` has no ratio column because the ratio (1 / number of people on the item) can be derived, so storing it would duplicate data.
+
+### 5.3 Invariants enforced in the database
+
+| Invariant | Mechanism |
+| --- | --- |
+| Ledger entries of one transaction sum to 0 | Deferred constraint trigger on `ledger_entries` |
+| Expense splits sum to `total_amount` | Deferred constraint trigger on `expense_splits` |
+| Totals add up | `check (subtotal + tax_amount + tip_amount = total_amount)` |
+| One default wallet per user | Partial unique index `accounts_one_default` |
+| The External account has no owner and no type | `check ((user_id is null) = (account_type_id is null))` |
+| An account uses a built-in type or one of its owner's own types | Checked in `create_wallet` (cross-row rule) |
+| The default wallet is an asset account | Checked in `create_wallet` and `set_default_account` |
+| Only credit-card-style accounts have a credit limit | Checked in `create_wallet`: `credit_limit` requires a liability type |
+| An account is archived only at zero balance | Checked in `archive_account` |
+| Transfers stay in one currency | Checked inside `create_transfer` and `settle_up` |
+
+```sql
+create function private.check_ledger_balanced() returns trigger
+language plpgsql set search_path = '' as $$
+declare
+  v_txn bigint := coalesce(new.transaction_id, old.transaction_id);
+begin
+  if (select coalesce(sum(amount), 0) from public.ledger_entries where transaction_id = v_txn) <> 0 then
+    raise exception 'ledger entries for transaction % do not sum to 0', v_txn;
+  end if;
+  return null;
+end $$;
+
+create constraint trigger ledger_balanced
+  after insert or update or delete on public.ledger_entries
+  deferrable initially deferred
+  for each row execute function private.check_ledger_balanced();
+```
+
+The trigger is deferred, so it runs at commit, after all entries of the transaction exist. The splits trigger follows the same pattern.
+
+### 5.4 Indexes
+
+```sql
+create index on public.transactions (paid_by, occurred_on);
+create index on public.transactions (created_by);
+create index on public.transactions (merchant_id);
+create index on public.ledger_entries (account_id);
+create index on public.ledger_entries (transaction_id);
+create index on public.expense_splits (user_id, transaction_id);
+create index on public.transaction_items (transaction_id);
+create index on public.item_splits (user_id);
+create index on public.attachments (transaction_id);
+create index on public.attachments (uploaded_at) where ocr_status = 'pending';  -- OCR queue
+```
+
+At scale (section 10.4), range-partition `transactions` by `occurred_on` month, and measure before and after.
+
+### 5.5 Assets, liabilities and net worth
+
+Every account type is an asset (Cash, Debit Card, Saving) or a liability (Credit Card, Owe), and custom types must pick one.
+
+No special math is needed. In the signed ledger, spending on a liability account pushes its balance below zero, which is exactly the amount owed. So net worth is the sum of all account balances, and liabilities subtract themselves.
+
+| Event | Ledger entries | Debit Card | Credit Card | Owe: Mom | Net worth |
+| --- | --- | --- | --- | --- | --- |
+| Open accounts | Debit +1,000 / External -1,000; Credit Card -300 / External +300 | 1,000 | -300 | 0 | 700 |
+| $50 dinner on the credit card (expense) | Credit Card -50 / External +50 | 1,000 | -350 | 0 | 650 |
+| Pay the $350 card bill (transfer) | Debit -350 / Credit Card +350 | 650 | 0 | 0 | 650 |
+| Borrow $200 from Mom (transfer) | Owe: Mom -200 / Debit +200 | 850 | 0 | -200 | 650 |
+
+Rules:
+
+- **Spending is counted once.** The dinner counts as spending on the day it happened. Paying the bill is a transfer, so the calendar and analytics never count it again.
+- **Display.** The app shows a liability as a positive "owed" amount (`-balance`). For a credit card, available credit = `credit_limit + balance`.
+- **Opening balance.** For a liability, the user enters the amount owed as a positive number; `create_wallet` stores it as a negative entry.
+- **Friends' debts.** Debts from `v_pairwise_balances` are also receivables and payables. Home shows them on separate lines ("Owed to you", "You owe friends") and includes them in net worth.
+
+## 6. Security
+
+### 6.1 Principles
+
+- RLS is enabled on every table.
+- Clients get `select` policies only on money tables. All writes go through `security definer` RPC functions that check `(select auth.uid())` and validate every input.
+- Policies use `(select auth.uid())` so Postgres evaluates it once per query instead of once per row.
+- Small `private.*` helpers (`security definer`, `search_path = ''`) are used inside policies so that tables which reference each other do not cause infinite RLS recursion.
+
+### 6.2 Policies
+
+```sql
+create schema if not exists private;
+
+create function private.is_party(p_txn bigint) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+           select 1 from public.transactions t
+           where t.transaction_id = p_txn
+             and (select auth.uid()) in (t.created_by, t.paid_by))
+      or exists (
+           select 1 from public.expense_splits s
+           where s.transaction_id = p_txn
+             and s.user_id = (select auth.uid()));
+$$;
+
+alter table public.transactions enable row level security;
+create policy "parties read transactions" on public.transactions
+  for select to authenticated using (private.is_party(transaction_id));
+
+alter table public.expense_splits enable row level security;
+create policy "parties read splits" on public.expense_splits
+  for select to authenticated using (private.is_party(transaction_id));
+
+alter table public.accounts enable row level security;
+create policy "owners read accounts" on public.accounts
+  for select to authenticated using (user_id = (select auth.uid()));
+
+alter table public.ledger_entries enable row level security;
+create policy "owners read their entries" on public.ledger_entries
+  for select to authenticated using (
+    exists (select 1 from public.accounts a
+            where a.account_id = ledger_entries.account_id
+              and a.user_id = (select auth.uid())));
+```
+
+`transaction_items`, `item_splits`, `attachments` and `settlements` follow the `is_party` pattern. `profiles` can be read by the user and their accepted friends and group members (`private.is_connected(user_id)`).
+
+### 6.3 Storage
+
+- `receipts` is a private bucket. Object path: `{user_id}/{uuid}.jpg`.
+- Insert and select policies on `storage.objects` require `(storage.foldername(name))[1] = (select auth.uid())::text`.
+- People who share an expense see its photos through signed URLs created by an RPC that checks `private.is_party`.
+
+## 7. Database functions (RPC)
+
+| Function | Writes | Key checks |
+| --- | --- | --- |
+| `create_account_type(name, nature, icon)` | account_types | Name unique per user; nature is asset or liability |
+| `create_wallet(name, account_type_id, opening_balance, credit_limit)` | accounts, transactions, ledger_entries | Type is built-in or the caller's own; a liability's opening balance is the amount owed and is stored negative; `credit_limit` only for liabilities; the first asset account becomes the default |
+| `archive_account(account_id)` | accounts | Owner only; balance must be 0 |
+| `create_expense(...)` | merchants, transactions, transaction_items, item_splits, expense_splits, ledger_entries, attachments link | Caller is the payer or in the split; attachment belongs to caller; totals add up; every person is a friend or group member |
+| `create_transfer(from_account, to_account, amount, occurred_on, note)` | transactions, ledger_entries | Both accounts owned by caller, same currency, amount > 0 |
+| `settle_up(to_user, from_account, amount)` | transactions, ledger_entries, settlements | from_account owned by caller; money goes to `to_user`'s default wallet (always an asset account) |
+| `update_expense(...)` / `delete_expense(id)` | Rewrites items and splits | Only the creator; blocked once a settlement covers it (open question) |
+
+`create_expense` signature:
+
+```sql
+create function public.create_expense(
+  p_occurred_on   date,
+  p_paid_by       uuid,
+  p_account_id    bigint,   -- payer's wallet; NULL when a friend paid
+  p_merchant      jsonb,    -- {"name": "...", "address": "..."} or NULL
+  p_category_id   bigint,
+  p_subtotal      numeric,
+  p_tax           numeric,
+  p_tip           numeric,
+  p_total         numeric,
+  p_items         jsonb,    -- [{"name", "quantity", "unit_price", "ocr_confidence", "shared_with": [uuid, ...]}]
+  p_split_with    uuid[],   -- used only when p_items is empty: equal split of the total
+  p_attachment_id bigint    -- NULL if no receipt
+) returns bigint            -- new transaction_id
+language plpgsql security definer set search_path = '' as $$ ... $$;
+
+revoke execute on function public.create_expense from public, anon;
+grant  execute on function public.create_expense to authenticated;
+```
+
+Share calculation inside `create_expense`: equal split per item, tax and tip in proportion, largest-remainder rounding.
+
+```sql
+with item_share as (
+  select s.user_id,
+         i.line_total / count(*) over (partition by i.item_id) as amount
+  from public.transaction_items i
+  join public.item_splits s on s.item_id = i.item_id
+  where i.transaction_id = v_txn_id
+),
+exact as (
+  select user_id, sum(amount) / v_subtotal * v_total as exact_share
+  from item_share
+  group by user_id
+),
+floored as (
+  select user_id,
+         floor(exact_share * 100) / 100               as base_share,
+         exact_share * 100 - floor(exact_share * 100) as remainder
+  from exact
+),
+ranked as (
+  select f.*,
+         row_number() over (order by remainder desc, user_id)  as rnk,
+         round((v_total - sum(base_share) over ()) * 100)::int as cents_left
+  from floored f
+)
+insert into public.expense_splits (transaction_id, user_id, share_amount, split_method)
+select v_txn_id, user_id,
+       base_share + case when rnk <= cents_left then 0.01 else 0 end,
+       'by_item'
+from ranked;
+```
+
+## 8. Core queries
+
+Calendar: my spending per day for one month. Because every expense has splits, this is always my share.
+
+```sql
+select t.occurred_on, sum(s.share_amount) as my_spending
+from public.transactions t
+join public.expense_splits s on s.transaction_id = t.transaction_id
+where s.user_id = (select auth.uid())
+  and t.txn_type = 'expense'
+  and t.occurred_on >= date '2026-12-01'
+  and t.occurred_on <  date '2027-01-01'
+group by t.occurred_on
+order by t.occurred_on;
+```
+
+Balances: one row per account, with liabilities shown as a positive amount owed.
+
+```sql
+select a.account_id, a.name, t.name as type_name, t.nature,
+       coalesce(sum(e.amount), 0) as balance,                        -- signed: liabilities <= 0
+       case when t.nature = 'liability'
+            then -coalesce(sum(e.amount), 0)
+            else  coalesce(sum(e.amount), 0) end as display_amount,  -- "owed" for liabilities
+       a.credit_limit + coalesce(sum(e.amount), 0) as available_credit
+from public.accounts a
+join public.account_types t on t.account_type_id = a.account_type_id
+left join public.ledger_entries e on e.account_id = a.account_id
+where a.user_id = (select auth.uid()) and not a.is_archived
+group by a.account_id, a.name, t.name, t.nature, a.credit_limit
+order by t.sort_order, a.name;
+```
+
+Net worth for Home. Archived accounts are included, but they always have a zero balance.
+
+```sql
+with balances as (
+  select t.nature, coalesce(sum(e.amount), 0) as balance
+  from public.accounts a
+  join public.account_types t on t.account_type_id = a.account_type_id
+  left join public.ledger_entries e on e.account_id = a.account_id
+  where a.user_id = (select auth.uid())
+  group by a.account_id, t.nature
+)
+select coalesce( sum(balance) filter (where nature = 'asset'),     0) as total_assets,
+       coalesce(-sum(balance) filter (where nature = 'liability'), 0) as total_liabilities,
+       coalesce( sum(balance), 0)                                     as net_worth
+from balances;
+```
+
+Who owes whom. `security_invoker` keeps RLS in force for the view.
+
+```sql
+create view public.v_pairwise_balances with (security_invoker = true) as
+with debts as (
+  select s.user_id as debtor, t.paid_by as creditor, s.share_amount as amount
+  from public.expense_splits s
+  join public.transactions t on t.transaction_id = s.transaction_id
+  where t.txn_type = 'expense' and s.user_id <> t.paid_by
+  union all
+  select to_user, from_user, amount           -- a repayment cancels debt
+  from public.settlements
+)
+select least(debtor, creditor)    as user_a,
+       greatest(debtor, creditor) as user_b,
+       sum(case when debtor < creditor then amount else -amount end) as a_owes_b
+from debts
+group by 1, 2
+having sum(case when debtor < creditor then amount else -amount end) <> 0;
+```
+
+Positive `a_owes_b` means A owes B; negative means B owes A. The app filters with `(select auth.uid()) in (user_a, user_b)`.
+
+## 9. OCR Edge Function (`scan-receipt`)
+
+1. Receives `{ attachment_id }` with the user's JWT and loads the attachment row as that user, so RLS confirms ownership.
+2. Downloads the image from Storage and calls Textract `AnalyzeExpense`.
+3. Saves the full response to `attachments.ocr_raw` and sets `ocr_status = 'done'` (or `'failed'` with the error).
+4. Parses `SummaryFields` (vendor name, address, date, subtotal, tax, total) and `LineItemGroups` (item, quantity, price), keeping each field's confidence.
+5. Returns the draft to the app. Nothing is written to `transactions` until the user saves.
+
+Because the raw JSON is kept, the parser can be improved later and old receipts re-parsed without new OCR calls.
+
+## 10. Analytics
+
+### 10.1 Star schema (`analytics` schema, not exposed through the API)
+
+| Table | Type | Grain (one row per...) | Columns |
+| --- | --- | --- | --- |
+| `fact_expense_share` | Transaction fact | person per expense | `date_key`, `user_key`, `category_key`, `merchant_key`, `group_key`; `share_amount`, `paid_amount`, `item_count`, `has_receipt` |
+| `fact_account_balance_daily` | Periodic snapshot | account per day | `date_key`, `account_key`; `inflow`, `outflow`, `closing_balance` |
+| `fact_receipt_item` | Transaction fact | receipt line | `date_key`, `user_key`, `category_key`, `merchant_key`; `quantity`, `line_total` |
+| `dim_account` | Dimension | account | `account_key`, `account_id`, `account_name`, `type_name`, `nature` (asset or liability) |
+| `dim_date` | Dimension | day | `date_key` (20261203), `day_of_week`, `is_weekend`, `month`, `quarter`, `year` |
+| `dim_user` | Dimension, SCD type 2 | user version | `user_key`, `user_id`, `home_currency`, `valid_from`, `valid_to`, `is_current` |
+| `dim_category` | Dimension | category | `category_key`, `category_name`, `parent_category_name` (flattened) |
+| `dim_merchant` | Dimension | merchant | `merchant_key`, `merchant_id`, `normalized_name`, `address` |
+| `dim_group` | Dimension | group | `group_key`, `group_name`, `member_count` |
+
+### 10.2 Pipeline, phase A: in-database ELT
+
+- `analytics.refresh_star()` is a SQL procedure scheduled nightly with `pg_cron`.
+- It runs incrementally, using `updated_at > watermark` with watermarks kept in `analytics.etl_runs`.
+- It upserts the dimensions (closing changed `dim_user` rows for SCD type 2), then the facts.
+- Data-quality checks run first and abort the refresh if any fails:
+  - ledger entries sum to 0 per transaction
+  - splits sum to the total
+  - no orphan keys
+  - row counts reconcile with the source
+
+### 10.3 Pipeline, phase B: AWS (covers the AWS and pipeline requirements)
+
+1. A Python job on AWS Lambda, triggered nightly by EventBridge, connects with the read-only `etl_reader` role.
+2. It extracts changed rows and lands them in S3 as Parquet, partitioned `year=/month=`.
+3. It transforms with pandas (PySpark as a stretch), runs the same quality checks and writes the star tables to S3.
+4. Athena queries the tables; QuickSight (or Metabase) draws the dashboard.
+
+### 10.4 Scale and performance
+
+- `etl/generate_fake_data.py` creates about 10,000 users and several million transactions with realistic shapes: weekly grocery runs, monthly rent, shared group expenses.
+- For each core query, record `explain (analyze, buffers)` before and after:
+  - adding indexes
+  - monthly range partitioning of `transactions`
+  - RLS helper changes
+- Keep the numbers here for the resume.
+
+### 10.5 Dashboard
+
+- Net worth over time (assets vs liabilities, from `fact_account_balance_daily` and `dim_account`)
+- Spending by category per month
+- Top merchants
+- Weekday vs weekend
+- Spending per group
+- Outstanding debts over time
+
+## 11. Build phases
+
+1. **Database first.** Migrations for section 5, invariant triggers, RLS, `create_wallet`, `create_expense` (without items), `create_transfer`, seed data, pgTAP tests.
+2. **Core app.** Auth, wallets, add expense, calendar, transfer.
+3. **Scan.** Storage upload, `scan-receipt` Edge Function, review table, items.
+4. **Sharing.** Friends, groups, item assignment, who paid, owe/owed list, `settle_up`.
+5. **Analytics.** Fake-data generator, star schema, pg_cron refresh, dashboard, performance write-up; then the AWS pipeline.
+
+## 12. Open questions
+
+- How to split with people who are not app users. One option is "guest" profiles that can be claimed later.
+- Should a friend confirm an expense before the debt counts (a `pending` status on `expense_splits`)?
+- Can an expense be edited after a settlement has covered part of it?
+- Multi-currency expenses: store an exchange rate per transaction, or block mixed currencies?
