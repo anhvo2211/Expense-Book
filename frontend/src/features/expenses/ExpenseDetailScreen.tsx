@@ -1,0 +1,120 @@
+import { Image } from "expo-image";
+import { router, useLocalSearchParams } from "expo-router";
+import { useState } from "react";
+import { Alert, Text, View } from "react-native";
+import { useUserId } from "@/features/auth/AuthProvider";
+import { receiptUrl } from "@/features/scan/api";
+import { formatLongDate } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
+import { errorMessage, supabase } from "@/lib/supabase";
+import { unwrap, useAsync } from "@/lib/useAsync";
+import { Big, Button, Card, ErrorText, ListRow, Loading, Muted, Screen, SectionTitle } from "@/ui/components";
+import { colors, radius } from "@/ui/theme";
+
+export default function ExpenseDetailScreen() {
+  const me = useUserId();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const txnId = Number(id);
+  const [error, setError] = useState<string | null>(null);
+
+  const detail = useAsync(async () => {
+    const txn = unwrap(
+      await supabase
+        .from("transactions")
+        .select(
+          "transaction_id, occurred_on, description, subtotal, tax_amount, tip_amount, total_amount, currency, paid_by, created_by, merchants(name, address), categories(name)",
+        )
+        .eq("transaction_id", txnId)
+        .single(),
+    );
+    const [splits, items, attachments] = await Promise.all([
+      supabase.from("expense_splits").select("user_id, share_amount, profiles(display_name)").eq("transaction_id", txnId).order("share_amount", { ascending: false }),
+      supabase.from("transaction_items").select("item_id, name, quantity, unit_price, line_total, ocr_confidence, item_splits(user_id)").eq("transaction_id", txnId).order("position"),
+      supabase.from("attachments").select("attachment_id, storage_path").eq("transaction_id", txnId),
+    ]);
+    const photos = await Promise.all(unwrap(attachments).map((a) => receiptUrl(a.storage_path)));
+    return { txn, splits: unwrap(splits), items: unwrap(items), photos: photos.filter((u): u is string => !!u) };
+  }, [txnId]);
+
+  if (!detail.data) {
+    return (
+      <Screen title="Expense" back>
+        {detail.error ? <ErrorText>{detail.error}</ErrorText> : <Loading />}
+      </Screen>
+    );
+  }
+
+  const { txn, splits, items, photos } = detail.data;
+  const cur = txn.currency;
+  const names = new Map(splits.map((s) => [s.user_id, s.user_id === me ? "You" : (s.profiles?.display_name ?? "Someone")]));
+  const payerName = txn.paid_by === me ? "You" : (names.get(txn.paid_by) ?? "A friend");
+
+  function confirmDelete() {
+    Alert.alert("Delete expense?", "This also changes what friends owe.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          const { error } = await supabase.rpc("delete_expense", { p_transaction_id: txnId });
+          if (error) setError(errorMessage(error));
+          else router.back();
+        },
+      },
+    ]);
+  }
+
+  return (
+    <Screen title={txn.merchants?.name ?? txn.description ?? "Expense"} back refreshing={detail.loading} onRefresh={detail.reload}>
+      <View style={{ gap: 4 }}>
+        <Muted>
+          {formatLongDate(txn.occurred_on)}
+          {txn.categories?.name ? ` · ${txn.categories.name}` : ""}
+        </Muted>
+        <Big>{formatMoney(txn.total_amount, cur)}</Big>
+        <Muted>
+          {payerName} paid{txn.merchants?.address ? ` · ${txn.merchants.address}` : ""}
+        </Muted>
+      </View>
+
+      {items.length > 0 && (
+        <>
+          <SectionTitle>Items</SectionTitle>
+          <View>
+            {items.map((it, i) => (
+              <ListRow
+                key={it.item_id}
+                title={it.name}
+                subtitle={`${it.quantity !== 1 ? `${it.quantity} × ${formatMoney(it.unit_price, cur)} · ` : ""}${it.item_splits.map((s) => names.get(s.user_id) ?? "?").join(", ")}`}
+                right={formatMoney(it.line_total, cur)}
+                last={i === items.length - 1}
+              />
+            ))}
+          </View>
+          <Card style={{ backgroundColor: colors.softer, borderColor: colors.softer, gap: 4 }}>
+            <Muted>
+              Subtotal {formatMoney(txn.subtotal, cur)} · Tax {formatMoney(txn.tax_amount, cur)} · Tip {formatMoney(txn.tip_amount, cur)}
+            </Muted>
+          </Card>
+        </>
+      )}
+
+      <SectionTitle>Shares</SectionTitle>
+      <View>
+        {splits.map((s, i) => {
+          const name = names.get(s.user_id) ?? "Someone";
+          const result = s.user_id === txn.paid_by ? "paid" : txn.paid_by === me ? "owes you" : s.user_id === me ? `you owe ${payerName}` : `owes ${payerName}`;
+          return <ListRow key={s.user_id} title={name} subtitle={result} right={formatMoney(s.share_amount, cur)} last={i === splits.length - 1} />;
+        })}
+      </View>
+
+      {photos.map((uri) => (
+        <Image key={uri} source={{ uri }} style={{ width: "100%", aspectRatio: 0.6, borderRadius: radius.lg, backgroundColor: colors.soft }} contentFit="contain" />
+      ))}
+
+      <ErrorText>{error}</ErrorText>
+      {txn.created_by === me && <Button title="Delete expense" variant="danger" onPress={confirmDelete} />}
+      {txn.created_by !== me && <Text style={{ color: colors.muted, fontSize: 12 }}>Only the person who added this expense can change it.</Text>}
+    </Screen>
+  );
+}

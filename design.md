@@ -1,6 +1,6 @@
 # Spending Tracker: Design
 
-Status: draft, 2026-12-03. Database: Supabase (Postgres 15+).
+Status: phases 1-4 built, 2026-12-03. Database: Supabase (Postgres 17 locally). Analytics (section 10) is not built yet.
 
 ## 1. Goal
 
@@ -11,10 +11,10 @@ A mobile spending tracker whose real showpiece is the data layer: a normalized S
 | SQL | Calendar totals, balances, who-owes-whom, share calculation with window functions, RLS policies |
 | Database / warehouse | Supabase Postgres for the app (OLTP) + an `analytics` star schema (and optionally S3 + Athena) |
 | Schema design: normalization, relational vs dimensional | 3NF app schema (section 5), star schema built from it (section 10) |
-| Data transformation | Textract JSON turned into item rows; nightly OLTP-to-star transform |
+| Data transformation | OCR.space JSON turned into item rows; nightly OLTP-to-star transform |
 | Scripting language | Python for ETL, data quality checks and the fake-data generator |
 | JSON/NoSQL vs relational | Raw OCR kept as `jsonb` (schema-on-read); clean rows relational (schema-on-write) |
-| AWS (preferred) | Textract for OCR; optional analytics path on S3, Lambda, Athena, QuickSight |
+| AWS (preferred) | Optional analytics path on S3, Lambda, Athena, QuickSight |
 | Pipelines / ETL (preferred) | Incremental, scheduled, with data-quality gates |
 | Optimizing SQL on large data (preferred) | Millions of generated rows, `explain analyze`, indexes, partitioning |
 | Data visualization (preferred) | Dashboard on the star schema |
@@ -32,7 +32,7 @@ flowchart LR
     Fn["Edge Function<br/>scan-receipt"]
     AN[("analytics schema<br/>star schema")]
   end
-  TX["AWS Textract<br/>AnalyzeExpense"]
+  TX["OCR.space<br/>parse/image API"]
   ETL["Optional AWS path<br/>Python on Lambda, S3 Parquet, Athena"]
   Dash["Dashboard<br/>Metabase or QuickSight"]
 
@@ -54,9 +54,9 @@ flowchart LR
 | Mobile | React Native + Expo, `supabase-js` | One codebase for iOS and Android |
 | Auth | Supabase Auth | A trigger creates the `profiles` row on sign-up |
 | API | Supabase PostgREST | Clients read tables; all money writes go through RPC functions |
-| Database | Supabase Postgres | Migrations in `supabase/migrations`, tests with pgTAP |
+| Database | Supabase Postgres | Migrations in `backend/supabase/migrations`, tests with pgTAP |
 | Files | Supabase Storage | Private bucket; signed URLs for display |
-| OCR | Edge Function calling AWS Textract AnalyzeExpense | AWS credentials stored as Edge Function secrets |
+| OCR | Edge Function calling the OCR.space API | `OCR_SPACE_API_KEY` stored as an Edge Function secret |
 | Analytics | `analytics` schema refreshed by `pg_cron`; optional AWS pipeline | `analytics` is not exposed through the API |
 
 ## 3. App flow
@@ -74,14 +74,14 @@ flowchart TD
 
 | Flow | What the user does | What the database does |
 | --- | --- | --- |
-| Sign up | Email + password, then adds a first account (type, name, opening balance) | Trigger inserts `profiles`; `create_wallet` inserts an `accounts` row and an opening transaction against the system External account |
+| Sign up | Email + password, then adds a first account (type, name, opening balance) | Trigger inserts `profiles`; `create_wallet` inserts an `accounts` row and an `opening` transaction against the system External account |
 | Home | Sees net worth (assets minus liabilities), this month's spending, and what friends owe or are owed | Net worth query (section 8) |
 | Accounts | Adds, renames or archives accounts; creates custom types, each marked asset or liability | `create_wallet`, `create_account_type`, `archive_account` (only at zero balance) |
 | Add expense | Amount, category, wallet, date (prefilled when started from a calendar day), optional scan and split | `create_expense` RPC: 1 transaction, items, item splits, expense splits, ledger entries, all in one database transaction |
 | Calendar | Month grid shaded by daily total; tap a day, then an expense | Read-only: calendar query (section 8) |
 | Transfer | Pick from and to account (own accounts), amount, note. Paying a credit card bill or repaying an Owe account is a transfer | `create_transfer` RPC: 1 transaction + 2 ledger entries (-X, +X); not counted as spending |
-| Owe / Owed | List of people with net amounts; tap a person; Settle up | Reads `v_pairwise_balances`; `settle_up` RPC moves money to the friend's default wallet and records a settlement |
-| Insights | Category breakdown and trends | Reads the `analytics` schema through a `security definer` RPC that only returns the caller's rows |
+| Owe / Owed | List of people with net amounts; tap a person; Settle up | Reads `v_my_friends` / `v_my_balances`; `settle_up` RPC records a settlement in either direction (section 7) |
+| Insights (later) | Category breakdown and trends | Reads the `analytics` schema through a `security definer` RPC that only returns the caller's rows |
 
 ## 4. Scan and split flow
 
@@ -92,12 +92,12 @@ flowchart LR
 ```
 
 1. **Scan.** The app uploads the photo to `receipts/{user_id}/{uuid}.jpg` and inserts an `attachments` row (`transaction_id` is NULL until Save, `ocr_status = 'pending'`).
-2. **OCR.** The app calls the `scan-receipt` Edge Function with the `attachment_id`. The function downloads the image, calls Textract AnalyzeExpense, saves the full response to `attachments.ocr_raw`, and returns a draft: merchant name and address, date, subtotal, tax, tip, total and line items with confidence scores.
-3. **Review.** The draft is shown as an editable table. Cells below 90% confidence are highlighted (the threshold is a constant to tune). Save is blocked until items + tax + tip = total.
+2. **OCR.** The app shrinks the photo to 1280 px wide (JPEG 0.6, under OCR.space's 1 MB free-tier limit), uploads it, and calls the `scan-receipt` Edge Function with the `attachment_id`. The function downloads the image, calls OCR.space, saves the full response to `attachments.ocr_raw`, and returns a draft: merchant name and address, date, subtotal, tax, tip, total and line items, each with a confidence score (section 9).
+3. **Review.** The draft is shown as an editable table. Cells below 90% confidence are highlighted (`LOW_CONFIDENCE` in `frontend/src/features/scan/draft.tsx`). Next is blocked until items + tax + tip = total (checked in integer cents).
 4. **Pick people.** Friends or a group; the user is always included.
 5. **Assign.** Each row gets **All** (everyone picked), **Some** (choose people) or **None** (only the user). An item is split equally among the people on it.
 6. **Who paid.** **Me**: the others owe the user. **A friend**: pick which friend; everyone else, including the user, owes them. This sets `transactions.paid_by`.
-7. **Shares.** Each person's share = their items + tax and tip in proportion to their items. The shares are rounded to the cent by largest remainder so they sum exactly to the total.
+7. **Shares.** Each person's share = their items + tax and tip in proportion to their items. The shares are rounded to the cent by largest remainder so they sum exactly to the total. The screen shows them from `preview_expense_shares`, which uses the same SQL as `create_expense`, so the app never does the share arithmetic.
 8. **Save.** One `create_expense` call writes everything atomically.
 
 Worked example: Alice shares a Trader Joe's receipt with Bob and Carol.
@@ -149,7 +149,7 @@ erDiagram
 
 ```sql
 create type public.account_nature    as enum ('asset', 'liability');
-create type public.txn_type          as enum ('expense', 'income', 'transfer', 'settlement');
+create type public.txn_type          as enum ('expense', 'income', 'transfer', 'settlement', 'opening');
 create type public.split_method      as enum ('equal', 'exact', 'percent', 'by_item');
 create type public.attachment_kind   as enum ('receipt', 'item');
 create type public.ocr_status        as enum ('none', 'pending', 'done', 'failed');
@@ -161,12 +161,21 @@ create type public.friendship_status as enum ('pending', 'accepted', 'blocked');
 
 ```sql
 -- People ---------------------------------------------------------------
+-- A registered user (user_id = auth.users.id) or a guest: a placeholder for
+-- someone not on the app yet, owned by the user who created it. Guest ids are
+-- not in auth.users, so there is no FK to it; triggers on auth.users insert,
+-- update and delete keep registered profiles in step instead.
 create table public.profiles (
-  user_id       uuid primary key references auth.users(id) on delete cascade,
+  user_id       uuid primary key default gen_random_uuid(),
   display_name  text not null,
   email         text unique,
   home_currency char(3) not null default 'USD',
-  created_at    timestamptz not null default now()
+  is_guest      boolean not null default false,
+  guest_owner   uuid references public.profiles(user_id) on delete cascade,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  check (is_guest = (guest_owner is not null)),
+  check (not is_guest or email is null)
 );
 
 create table public.friendships (
@@ -279,7 +288,7 @@ create table public.attachments (
   storage_path   text not null unique,                    -- receipts/{user_id}/{uuid}.jpg
   kind           public.attachment_kind not null default 'receipt',
   ocr_status     public.ocr_status not null default 'none',
-  ocr_raw        jsonb,                                   -- full Textract response
+  ocr_raw        jsonb,                                   -- full OCR.space response
   uploaded_at    timestamptz not null default now()
 );
 
@@ -321,14 +330,16 @@ create table public.settlements (
 );
 ```
 
-Fifteen tables. `account_types` is a table rather than an enum because users add their own types. `item_splits` has no ratio column because the ratio (1 / number of people on the item) can be derived, so storing it would duplicate data.
+Fifteen tables. The migrations add a few columns not shown here: `updated_at` on `profiles`, `accounts` and `transactions` (for incremental extraction), `transaction_items.position`, `attachments.ocr_error`, and `categories.icon`. `account_types` is a table rather than an enum because users add their own types. `item_splits` has no ratio column because the ratio (1 / number of people on the item) can be derived, so storing it would duplicate data.
 
 ### 5.3 Invariants enforced in the database
 
 | Invariant | Mechanism |
 | --- | --- |
 | Ledger entries of one transaction sum to 0 | Deferred constraint trigger on `ledger_entries` |
-| Expense splits sum to `total_amount` | Deferred constraint trigger on `expense_splits` |
+| Expense splits sum to `total_amount` (and only expenses have splits) | Deferred constraint triggers on `expense_splits` and `transactions` |
+| Items sum to `subtotal` | Deferred constraint trigger on `transaction_items` |
+| A settlement row matches a `settlement` transaction of the same amount | Deferred constraint trigger on `settlements` |
 | Totals add up | `check (subtotal + tax_amount + tip_amount = total_amount)` |
 | One default wallet per user | Partial unique index `accounts_one_default` |
 | The External account has no owner and no type | `check ((user_id is null) = (account_type_id is null))` |
@@ -356,7 +367,7 @@ create constraint trigger ledger_balanced
   for each row execute function private.check_ledger_balanced();
 ```
 
-The trigger is deferred, so it runs at commit, after all entries of the transaction exist. The splits trigger follows the same pattern.
+The trigger is deferred, so it runs at commit, after all entries of the transaction exist. The other invariant triggers follow the same pattern. They are `security definer` so that RLS on the calling role (which hides the External account's entries) cannot change the sums they check. pgTAP tests force them with `set constraints all immediate`.
 
 ### 5.4 Indexes
 
@@ -458,8 +469,14 @@ create policy "owners read their entries" on public.ledger_entries
 | `archive_account(account_id)` | accounts | Owner only; balance must be 0 |
 | `create_expense(...)` | merchants, transactions, transaction_items, item_splits, expense_splits, ledger_entries, attachments link | Caller is the payer or in the split; attachment belongs to caller; totals add up; every person is a friend or group member |
 | `create_transfer(from_account, to_account, amount, occurred_on, note)` | transactions, ledger_entries | Both accounts owned by caller, same currency, amount > 0 |
-| `settle_up(to_user, from_account, amount)` | transactions, ledger_entries, settlements | from_account owned by caller; money goes to `to_user`'s default wallet (always an asset account) |
-| `update_expense(...)` / `delete_expense(id)` | Rewrites items and splits | Only the creator; blocked once a settlement covers it (open question) |
+| `settle_up(from_user, to_user, amount, account_id, occurred_on)` | transactions, ledger_entries, settlements | Caller is one side; amount is at most what `from_user` owes `to_user` now. The caller's side moves through `account_id`; the friend's side is their default wallet, or the External account for a guest |
+| `update_expense(id, ...)` / `delete_expense(id)` | Rewrites items, splits and ledger / deletes | Only the creator. Deleting keeps the photos as unlinked attachments. Editing after a settlement is allowed (still an open question) |
+| `rename_account`, `set_default_account` | accounts | Owner only; the default wallet must be an asset |
+| `send_friend_request(email)`, `respond_friend_request(requester, accept)` | friendships | An accepted friendship is two rows, one per direction |
+| `add_guest(name)`, `merge_guest(guest, friend)` | profiles, friendships; merge rewrites splits, payers, settlements | Guests are visible only to their owner and to people on shared expenses. Merge refuses if guest and friend share an expense |
+| `create_group(name, members)` | groups, group_members | Members must be friends or guests |
+
+Read-only helpers (`security invoker`): `get_home_summary(today)`, `get_calendar_month(month)`, `get_month_total(month)` and `preview_expense_shares(total, items, split_with)`, plus the views `v_account_balances`, `v_pairwise_balances`, `v_my_balances`, `v_my_expenses` and `v_my_friends`. Home totals count only accounts in the user's home currency, because there is no FX conversion.
 
 `create_expense` signature:
 
@@ -467,18 +484,21 @@ create policy "owners read their entries" on public.ledger_entries
 create function public.create_expense(
   p_occurred_on   date,
   p_paid_by       uuid,
-  p_account_id    bigint,   -- payer's wallet; NULL when a friend paid
-  p_merchant      jsonb,    -- {"name": "...", "address": "..."} or NULL
-  p_category_id   bigint,
-  p_subtotal      numeric,
-  p_tax           numeric,
-  p_tip           numeric,
-  p_total         numeric,
-  p_items         jsonb,    -- [{"name", "quantity", "unit_price", "ocr_confidence", "shared_with": [uuid, ...]}]
-  p_split_with    uuid[],   -- used only when p_items is empty: equal split of the total
-  p_attachment_id bigint    -- NULL if no receipt
+  p_account_id    bigint  default null,  -- payer's wallet; NULL when a friend paid
+  p_merchant      jsonb   default null,  -- {"name": "...", "address": "..."}
+  p_category_id   bigint  default null,
+  p_subtotal      numeric default null,
+  p_tax           numeric default 0,
+  p_tip           numeric default 0,
+  p_total         numeric default null,  -- required; validated inside
+  p_items         jsonb   default '[]',  -- [{"name", "quantity", "unit_price", "ocr_confidence", "category_id", "shared_with": [uuid, ...]}]
+  p_split_with    uuid[]  default null,  -- used only when p_items is empty: equal split of the total
+  p_attachment_id bigint  default null,
+  p_description   text    default null
 ) returns bigint            -- new transaction_id
 language plpgsql security definer set search_path = '' as $$ ... $$;
+-- Defaults exist because generated TypeScript types mark arguments without
+-- one as required and non-null.
 
 revoke execute on function public.create_expense from public, anon;
 grant  execute on function public.create_expense to authenticated;
@@ -593,13 +613,15 @@ Positive `a_owes_b` means A owes B; negative means B owes A. The app filters wit
 
 ## 9. OCR Edge Function (`scan-receipt`)
 
-1. Receives `{ attachment_id }` with the user's JWT and loads the attachment row as that user, so RLS confirms ownership.
-2. Downloads the image from Storage and calls Textract `AnalyzeExpense`.
-3. Saves the full response to `attachments.ocr_raw` and sets `ocr_status = 'done'` (or `'failed'` with the error).
-4. Parses `SummaryFields` (vendor name, address, date, subtotal, tax, total) and `LineItemGroups` (item, quantity, price), keeping each field's confidence.
+1. Receives `{ attachment_id, reparse? }` with the user's JWT (`@supabase/server`, `auth: "user"`), and loads the attachment with the user's RLS-scoped client, so RLS confirms ownership.
+2. Downloads the image from Storage as the user and sends it to OCR.space (`OCREngine=2`, `isTable=true`, so each receipt line stays on one text line).
+3. Saves the full response to `attachments.ocr_raw` and sets `ocr_status = 'done'` (or `'failed'` with `ocr_error`). Clients have no update privilege on attachments, so only this step uses the admin client, and only for the row step 1 proved the caller owns.
+4. Parses the text (`parse.ts`, unit-tested in `parse_test.ts`) into a draft: merchant and address, date, subtotal, tax, tip, total and line items (`5 @ 0.40` lines, leading quantities, discounts). All amounts are integer cents.
 5. Returns the draft to the app. Nothing is written to `transactions` until the user saves.
 
-Because the raw JSON is kept, the parser can be improved later and old receipts re-parsed without new OCR calls.
+OCR.space returns no per-word confidence. Each field instead gets a parser confidence (0 to 100) for how sure the parser is that it read the field correctly. Confidence is lowered when a quantity comes from a separate line, a name looks like OCR noise, a decimal comma is used, or the numbers disagree (items ≠ subtotal, subtotal + tax + tip ≠ total). Missing totals are computed and flagged.
+
+Because the raw JSON is kept, `reparse: true` parses the stored `ocr_raw` again without a new OCR call.
 
 ## 10. Analytics
 
@@ -663,7 +685,8 @@ Because the raw JSON is kept, the parser can be improved later and old receipts 
 
 ## 12. Open questions
 
-- How to split with people who are not app users. One option is "guest" profiles that can be claimed later.
+- ~~How to split with people who are not app users.~~ Decided: guest profiles owned by their creator, merged into the real user with `merge_guest` once they join and accept a friend request.
 - Should a friend confirm an expense before the debt counts (a `pending` status on `expense_splits`)?
 - Can an expense be edited after a settlement has covered part of it?
-- Multi-currency expenses: store an exchange rate per transaction, or block mixed currencies?
+- Multi-currency expenses: store an exchange rate per transaction, or block mixed currencies? For now an expense takes its wallet's currency, transfers and settlements must stay in one currency, and Home totals count only the home currency.
+- `settle_up` lets the creditor record a friend's payment, which also debits the friend's default wallet. Should the friend confirm it first?
