@@ -6,6 +6,16 @@
 **/.env.*
 !**/.env.example
 
+# Supabase CLI state (project ref, pooler URL, versions): local only.
+# Anywhere in the repo, in case a command is run from the wrong folder.
+**/supabase/.temp/
+**/supabase/.branches/
+.env.keys
+
+# Node / Expo (frontend/.gitignore has the full list)
+node_modules/
+.expo/
+
 # Python
 __pycache__/
 .venv/
