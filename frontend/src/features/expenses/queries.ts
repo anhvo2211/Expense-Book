@@ -6,17 +6,11 @@ export interface CategoryOption {
   label: string;
 }
 
-/** Built-in and own categories, children labelled "Food › Groceries". */
+/** The user's own categories (each user has their own editable list). */
 export function useCategories() {
   return useAsync(async () => {
-    const rows = unwrap(await supabase.from("categories").select("category_id, name, parent_id").order("name"));
-    const byId = new Map(rows.map((r) => [r.category_id, r]));
-    return rows
-      .map((r): CategoryOption => {
-        const parent = r.parent_id ? byId.get(r.parent_id) : undefined;
-        return { category_id: r.category_id, label: parent ? `${parent.name} › ${r.name}` : r.name };
-      })
-      .sort((a, b) => a.label.localeCompare(b.label));
+    const rows = unwrap(await supabase.from("categories").select("category_id, name").order("name"));
+    return rows.map((r): CategoryOption => ({ category_id: r.category_id, label: r.name }));
   }, []);
 }
 
@@ -29,6 +23,7 @@ export interface ExpenseItemInput {
   name: string;
   quantity: number;
   unit_price: number;
+  discount?: number; // amount off this item
   ocr_confidence?: number;
   shared_with: string[];
 }

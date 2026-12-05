@@ -28,7 +28,7 @@ export default function CalendarScreen() {
       unwrap(
         await supabase
           .from("v_my_expenses")
-          .select("transaction_id, description, merchant_name, category_name, my_share, total_amount, paid_by_name, i_paid, people_count, currency")
+          .select("transaction_id, description, place_names, category_name, my_share, total_amount, paid_by_name, i_paid, people_count, currency")
           .eq("occurred_on", selected)
           .order("transaction_id"),
       ),
@@ -132,7 +132,7 @@ export default function CalendarScreen() {
       <View>
         {dayExpenses.data?.length === 0 && <Empty>No spending on this day.</Empty>}
         {(dayExpenses.data ?? []).map((e, i, all) => {
-          const name = e.merchant_name ?? e.description ?? e.category_name ?? "Expense";
+          const name = e.place_names ?? e.description ?? e.category_name ?? "Expense";
           const meta = [e.category_name, e.i_paid ? "you paid" : `${e.paid_by_name} paid`, (e.people_count ?? 1) > 1 ? `${e.people_count} people` : null]
             .filter(Boolean)
             .join(" · ");

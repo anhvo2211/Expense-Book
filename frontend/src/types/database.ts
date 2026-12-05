@@ -139,23 +139,17 @@ isOneToOne: false
                   ]
                 },"categories": {
                   Row: {
-                    "category_id": number,"icon": string | null,"name": string,"parent_id": number | null,"user_id": string | null
+                    "category_id": number,"icon": string | null,"name": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "category_id"?: never,"icon"?: string | null,"name": string,"parent_id"?: number | null,"user_id"?: string | null
+                    "category_id"?: never,"icon"?: string | null,"name": string,"user_id": string
                   }
                   Update: {
-                    "category_id"?: never,"icon"?: string | null,"name"?: string,"parent_id"?: number | null,"user_id"?: string | null
+                    "category_id"?: never,"icon"?: string | null,"name"?: string,"user_id"?: string
                   }
                   Relationships: [
                     {
-      foreignKeyName: "categories_parent_id_fkey"
-      columns: ["parent_id"]
-isOneToOne: false
-      referencedRelation: "categories"
-      referencedColumns: ["category_id"]
-    },{
       foreignKeyName: "categories_user_id_fkey"
       columns: ["user_id"]
 isOneToOne: false
@@ -525,14 +519,14 @@ isOneToOne: true
                   ]
                 },"transaction_items": {
                   Row: {
-                    "category_id": number | null,"item_id": number,"line_total": number | null,"name": string,"ocr_confidence": number | null,"position": number,"quantity": number,"source": Database["public"]['Enums']["item_source"],"transaction_id": number,"unit_price": number
+                    "category_id": number | null,"discount_amount": number,"item_id": number,"line_total": number | null,"name": string,"ocr_confidence": number | null,"position": number,"quantity": number,"source": Database["public"]['Enums']["item_source"],"transaction_id": number,"unit_price": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "category_id"?: number | null,"item_id"?: never,"line_total"?: never,"name": string,"ocr_confidence"?: number | null,"position"?: number,"quantity"?: number,"source"?: Database["public"]['Enums']["item_source"],"transaction_id": number,"unit_price": number
+                    "category_id"?: number | null,"discount_amount"?: number,"item_id"?: never,"line_total"?: never,"name": string,"ocr_confidence"?: number | null,"position"?: number,"quantity"?: number,"source"?: Database["public"]['Enums']["item_source"],"transaction_id": number,"unit_price": number
                   }
                   Update: {
-                    "category_id"?: number | null,"item_id"?: never,"line_total"?: never,"name"?: string,"ocr_confidence"?: number | null,"position"?: number,"quantity"?: number,"source"?: Database["public"]['Enums']["item_source"],"transaction_id"?: number,"unit_price"?: number
+                    "category_id"?: number | null,"discount_amount"?: number,"item_id"?: never,"line_total"?: never,"name"?: string,"ocr_confidence"?: number | null,"position"?: number,"quantity"?: number,"source"?: Database["public"]['Enums']["item_source"],"transaction_id"?: number,"unit_price"?: number
                   }
                   Relationships: [
                     {
@@ -555,16 +549,48 @@ isOneToOne: false
       referencedColumns: ["transaction_id"]
     }
                   ]
-                },"transactions": {
+                },"transaction_places": {
                   Row: {
-                    "category_id": number | null,"created_at": string,"created_by": string,"currency": string,"description": string | null,"group_id": number | null,"merchant_id": number | null,"occurred_on": string,"paid_by": string,"subtotal": number | null,"tax_amount": number,"tip_amount": number,"total_amount": number,"transaction_id": number,"txn_type": Database["public"]['Enums']["txn_type"],"updated_at": string
+                    "merchant_id": number,"position": number,"transaction_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "category_id"?: number | null,"created_at"?: string,"created_by": string,"currency"?: string,"description"?: string | null,"group_id"?: number | null,"merchant_id"?: number | null,"occurred_on": string,"paid_by": string,"subtotal"?: number | null,"tax_amount"?: number,"tip_amount"?: number,"total_amount": number,"transaction_id"?: never,"txn_type": Database["public"]['Enums']["txn_type"],"updated_at"?: string
+                    "merchant_id": number,"position"?: number,"transaction_id": number
                   }
                   Update: {
-                    "category_id"?: number | null,"created_at"?: string,"created_by"?: string,"currency"?: string,"description"?: string | null,"group_id"?: number | null,"merchant_id"?: number | null,"occurred_on"?: string,"paid_by"?: string,"subtotal"?: number | null,"tax_amount"?: number,"tip_amount"?: number,"total_amount"?: number,"transaction_id"?: never,"txn_type"?: Database["public"]['Enums']["txn_type"],"updated_at"?: string
+                    "merchant_id"?: number,"position"?: number,"transaction_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "transaction_places_merchant_id_fkey"
+      columns: ["merchant_id"]
+isOneToOne: false
+      referencedRelation: "merchants"
+      referencedColumns: ["merchant_id"]
+    },{
+      foreignKeyName: "transaction_places_transaction_id_fkey"
+      columns: ["transaction_id"]
+isOneToOne: false
+      referencedRelation: "transactions"
+      referencedColumns: ["transaction_id"]
+    },{
+      foreignKeyName: "transaction_places_transaction_id_fkey"
+      columns: ["transaction_id"]
+isOneToOne: false
+      referencedRelation: "v_my_expenses"
+      referencedColumns: ["transaction_id"]
+    }
+                  ]
+                },"transactions": {
+                  Row: {
+                    "category_id": number | null,"created_at": string,"created_by": string,"currency": string,"description": string | null,"group_id": number | null,"occurred_on": string,"paid_by": string,"subtotal": number | null,"tax_amount": number,"tip_amount": number,"total_amount": number,"transaction_id": number,"txn_type": Database["public"]['Enums']["txn_type"],"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "category_id"?: number | null,"created_at"?: string,"created_by": string,"currency"?: string,"description"?: string | null,"group_id"?: number | null,"occurred_on": string,"paid_by": string,"subtotal"?: number | null,"tax_amount"?: number,"tip_amount"?: number,"total_amount": number,"transaction_id"?: never,"txn_type": Database["public"]['Enums']["txn_type"],"updated_at"?: string
+                  }
+                  Update: {
+                    "category_id"?: number | null,"created_at"?: string,"created_by"?: string,"currency"?: string,"description"?: string | null,"group_id"?: number | null,"occurred_on"?: string,"paid_by"?: string,"subtotal"?: number | null,"tax_amount"?: number,"tip_amount"?: number,"total_amount"?: number,"transaction_id"?: never,"txn_type"?: Database["public"]['Enums']["txn_type"],"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -597,12 +623,6 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "groups"
       referencedColumns: ["group_id"]
-    },{
-      foreignKeyName: "transactions_merchant_id_fkey"
-      columns: ["merchant_id"]
-isOneToOne: false
-      referencedRelation: "merchants"
-      referencedColumns: ["merchant_id"]
     },{
       foreignKeyName: "transactions_paid_by_fkey"
       columns: ["paid_by"]
@@ -650,7 +670,7 @@ isOneToOne: false
                   ]
                 },"v_my_expenses": {
                   Row: {
-                    "category_id": number | null,"category_name": string | null,"created_by": string,"currency": string,"description": string | null,"has_receipt": boolean | null,"i_paid": boolean | null,"merchant_name": string | null,"my_share": number | null,"occurred_on": string,"paid_by": string,"paid_by_name": string,"parent_category_name": string | null,"people_count": number | null,"total_amount": number,"transaction_id": number
+                    "category_id": number | null,"category_name": string | null,"created_by": string,"currency": string,"description": string | null,"has_receipt": boolean | null,"i_paid": boolean | null,"my_share": number | null,"occurred_on": string,"paid_by": string,"paid_by_name": string,"people_count": number | null,"place_names": string | null,"total_amount": number,"transaction_id": number
                   }
                   ComputedFields: never
                   Relationships: [
@@ -737,6 +757,9 @@ isOneToOne: false
                            },
 "create_wallet":
 { Args: { "p_account_type_id": number,"p_credit_limit"?: number,"p_currency"?: string,"p_name": string,"p_occurred_on"?: string,"p_opening_balance"?: number }; Returns: number
+                           },
+"create_wallets":
+{ Args: { "p_occurred_on"?: string,"p_wallets": Json }; Returns: (number)[]
                            },
 "delete_expense":
 { Args: { "p_transaction_id": number }; Returns: undefined

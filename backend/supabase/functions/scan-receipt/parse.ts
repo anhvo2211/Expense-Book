@@ -6,6 +6,15 @@
 //
 // All amounts are integer cents. Nothing here is written to the database; the
 // user reviews and corrects the draft before create_expense saves it.
+//
+// Two receipt habits the parser handles explicitly:
+// * Discounts. "INSTANT SAVINGS 1.50-" or "COUPON 1.00-" under an item is
+//   folded into that item's discount_cents (line_total = qty * price -
+//   discount), so whoever shares the item shares its discount. A discount
+//   after the subtotal applies to the whole order and becomes its own negative
+//   line. Summary lines ("YOU SAVED 3.00") are ignored.
+// * Codes. Item lines often carry UPC/SKU/PLU numbers and tax flags
+//   ("GV MILK 007874235186 F 3.48 N"). Only the words are kept as the name.
 
 export const LOW_CONFIDENCE = 90;
 
@@ -18,7 +27,8 @@ export interface DraftItem {
   name: string;
   quantity: number;
   unit_price_cents: number;
-  line_total_cents: number;
+  discount_cents: number; // >= 0, taken off this line
+  line_total_cents: number; // quantity * unit_price - discount
   confidence: number;
 }
 
@@ -41,11 +51,23 @@ const TAX = /\b(tax|hst|gst|pst|vat)\b/i;
 const TIP = /\b(tip|gratuity|service charge)\b/i;
 const TOTAL = /\b(total|amount due|balance due|grand total)\b/i;
 const NOT_AN_ITEM =
-  /\b(change|cash|visa|mastercard|master card|amex|discover|debit|credit|card|tend(er|ered)?|payment|paid|auth|approval|approved|balance|you saved|savings|items sold|item count|loyalty|points|rewards|ref|terminal|account|acct|tel|phone|thank)\b/i;
+  /\b(change|cash|visa|mastercard|master card|amex|discover|debit|credit|card|tend(er|ered)?|payment|paid|auth|approval|approved|balance|items sold|item count|loyalty|points|rewards|ref|terminal|account|acct|tel|phone|thank)\b/i;
+// "You saved 3.00", "Total savings 3.00": a recap of discounts already counted.
+const SAVINGS_SUMMARY =
+  /\b(you saved|you save|your savings|total (savings|saved|discounts?)|savings total|saved today|today'?s savings)\b/i;
+const DISCOUNT =
+  /\b(disc(ount)?s?|coupons?|cpn|savings?|sav|mfr|promo(tion)?|markdown|mkdn|reduction|rebate|price ?cut|member (price|deal)|bogo|off)\b|%\s*off\b|^\s*-/i;
 const QTY_AT_PRICE = /^\s*(\d+(?:\.\d+)?)\s*(?:@|x|X|\*)\s*\$?(\d+[.,]\d{2})\b/;
 const LEADING_QTY = /^\s*(\d{1,3})\s*(?:x|X|@)?\s+(?=[A-Za-z])/;
 const ADDRESS =
   /\b\d{1,6}\s+[A-Za-z0-9.' ]+\b(st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|way|ln|lane|hwy|highway|pkwy|ct|pl|plaza|sq)\b\.?/i;
+// Codes inside an item line: digit runs of 4+ (UPC, SKU, PLU), tokens with 5+
+// digits mixed with letters, and labelled codes ("SKU 123", "#552").
+const DIGIT_CODE = /(^|\s)[#]?\d[\d-]{2,}\d(?=\s|$)/g;
+const MIXED_CODE = /(^|\s)(?=[A-Za-z0-9]*\d(?:[A-Za-z]*\d){4})[A-Za-z0-9]{6,}(?=\s|$)/g;
+const LABELLED_CODE = /(^|\s)(sku|upc|plu|item ?#?|art(icle)?|code|no\.?|#)\s*[:#]?\s*[A-Za-z]*\d[\w-]*(?=\s|$)/gi;
+// One-letter tax / department flags left at either end once a code is gone.
+const EDGE_FLAGS = /^(?:[A-Z]\s+)+|(?:\s+[A-Z])+$/g;
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
   jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
@@ -106,6 +128,18 @@ function nameConfidence(name: string): number {
   if (noise > 2) return 70;
   if (letters / name.replace(/\s/g, "").length < 0.5) return 80;
   return 96;
+}
+
+/** Drop item codes and the flags printed next to them; keep the words. */
+export function stripCodes(label: string): string {
+  let out = label
+    .replace(LABELLED_CODE, " ")
+    .replace(DIGIT_CODE, " ")
+    .replace(MIXED_CODE, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (out !== label.replace(/\s{2,}/g, " ").trim()) out = out.replace(EDGE_FLAGS, "").trim();
+  return out;
 }
 
 function cleanName(name: string): string {
@@ -175,6 +209,8 @@ export function parseReceipt(text: string): ReceiptDraft {
     const label = money.rest;
     const penalty = money.commaDecimal ? 10 : 0;
 
+    if (SAVINGS_SUMMARY.test(label)) continue;
+
     if (SUBTOTAL.test(label)) {
       totalsStarted = true;
       draft.subtotal_cents = { value: money.cents, confidence: 95 - penalty };
@@ -193,8 +229,36 @@ export function parseReceipt(text: string): ReceiptDraft {
       if (draft.total_cents.value === null) {
         draft.total_cents = { value: money.cents, confidence: 95 - penalty };
       }
-    } else if (!totalsStarted && !NOT_AN_ITEM.test(label) && /[A-Za-z]{2,}/.test(label)) {
-      let name = label;
+    } else if (
+      // Discounts count until the total; after it come payment echoes.
+      (money.cents < 0 || DISCOUNT.test(label)) && draft.total_cents.value === null
+    ) {
+      const amount = Math.abs(money.cents);
+      const keyword = DISCOUNT.test(label);
+      const prev = draft.items[draft.items.length - 1];
+      if (!totalsStarted && prev && prev.line_total_cents - amount >= 0 && amount > 0) {
+        // An item discount: fold it into the line above.
+        prev.discount_cents += amount;
+        prev.line_total_cents -= amount;
+        prev.confidence = Math.min(prev.confidence, (keyword ? 92 : 85) - penalty);
+      } else if (amount > 0) {
+        // A whole-order discount (or one with no item above it): its own negative line.
+        // After the subtotal, the printed subtotal is before this discount.
+        const name = cleanName(stripCodes(label)) || "Discount";
+        draft.items.push({
+          name,
+          quantity: 1,
+          unit_price_cents: -amount,
+          discount_cents: 0,
+          line_total_cents: -amount,
+          confidence: Math.max(0, (keyword ? 90 : 80) - penalty),
+        });
+        if (totalsStarted && draft.subtotal_cents.value !== null) {
+          draft.subtotal_cents = { value: draft.subtotal_cents.value - amount, confidence: draft.subtotal_cents.confidence };
+        }
+      }
+    } else if (!totalsStarted && !NOT_AN_ITEM.test(label) && /[A-Za-z]{2,}/.test(stripCodes(label))) {
+      let name = stripCodes(label);
       let quantity = 1;
       let unit = money.cents;
       let confidence = nameConfidence(cleanName(name)) - penalty;
@@ -224,6 +288,7 @@ export function parseReceipt(text: string): ReceiptDraft {
         name,
         quantity,
         unit_price_cents: unit,
+        discount_cents: 0,
         line_total_cents: money.cents,
         confidence: Math.max(0, Math.min(100, confidence)),
       });

@@ -7,6 +7,7 @@ import { parseIsoDate, todayIso } from "@/lib/dates";
 import { centsToAmount, formatMoney, parseCents } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
 import { Button, Chip, ChipRow, ErrorText, Field, LinkText, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
+import { newPlace, PlacesEditor, placesPayload, type PlaceDraft } from "./places";
 import { previewShares, useCategories, type SharePreview } from "./queries";
 
 export default function NewExpenseScreen() {
@@ -19,7 +20,8 @@ export default function NewExpenseScreen() {
   const candidates = splittable(friends.data);
 
   const [amount, setAmount] = useState("");
-  const [title, setTitle] = useState("");
+  const [places, setPlaces] = useState<PlaceDraft[]>(() => [newPlace()]);
+  const [note, setNote] = useState("");
   const [date, setDate] = useState(params.date ?? todayIso());
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [pickedAccount, setAccountId] = useState<number | null>(null);
@@ -67,10 +69,11 @@ export default function NewExpenseScreen() {
       p_occurred_on: date,
       p_paid_by: payer,
       p_account_id: payer === me ? (accountId ?? undefined) : undefined,
-      p_merchant: title.trim() ? { name: title.trim() } : undefined,
+      p_merchant: placesPayload(places),
       p_category_id: categoryId ?? undefined,
       p_total: centsToAmount(cents),
       p_split_with: people,
+      p_description: note.trim() || undefined,
     });
     setBusy(false);
     if (error) return setError(errorMessage(error));
@@ -85,10 +88,11 @@ export default function NewExpenseScreen() {
       footer={<Button title="Save expense" onPress={save} busy={busy} disabled={!valid} />}
     >
       <Field label="Amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" style={{ fontSize: 28, fontWeight: "700" }} />
-      <Field label="Where / what" value={title} onChangeText={setTitle} placeholder="Trader Joe's" />
+      <PlacesEditor places={places} onChange={setPlaces} />
+      <Field label="Note (optional)" value={note} onChangeText={setNote} placeholder="Weekly groceries" />
       <Field label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate} autoCapitalize="none" />
 
-      <SectionTitle>Category</SectionTitle>
+      <SectionTitle right={<LinkText onPress={() => router.push("/categories")}>Edit</LinkText>}>Category</SectionTitle>
       <ChipRow>
         {(categories.data ?? []).map((c) => (
           <Chip key={c.category_id} label={c.label} on={c.category_id === categoryId} onPress={() => setCategoryId(c.category_id)} />

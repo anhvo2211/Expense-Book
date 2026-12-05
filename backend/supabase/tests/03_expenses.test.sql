@@ -40,7 +40,7 @@ select lives_ok($$
     current_date, 'aaaaaaaa-0000-0000-0000-000000000001',
     (select account_id from public.accounts where name = 'Debit'),
     '{"name": "TRADER JOE''S #552"}',
-    (select category_id from public.categories where name = 'Groceries'),
+    (select category_id from public.categories where name = 'Food'),
     20.00, 1.60, 0, 21.60,
     jsonb_build_array(
       jsonb_build_object('name', 'Milk',    'unit_price', 4.00, 'shared_with', jsonb_build_array('aaaaaaaa-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-000000000002', current_setting('test.carol'))),

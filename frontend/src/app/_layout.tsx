@@ -5,16 +5,20 @@ import { AuthProvider, useAuth } from "@/features/auth/AuthProvider";
 import { ScanDraftProvider } from "@/features/scan/draft";
 
 function RootStack() {
-  const { session, loading } = useAuth();
-  if (loading) return null;
+  const { session, loading, needsSetup } = useAuth();
+  if (loading || (session && needsSetup === null)) return null;
   return (
     <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Protected guard={!!session}>
+      <Stack.Protected guard={!!session && needsSetup === true}>
+        <Stack.Screen name="setup" />
+      </Stack.Protected>
+      <Stack.Protected guard={!!session && needsSetup === false}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="accounts" />
         <Stack.Screen name="add-account" options={{ presentation: "modal" }} />
         <Stack.Screen name="transfer" options={{ presentation: "modal" }} />
         <Stack.Screen name="friends" />
+        <Stack.Screen name="categories" />
         <Stack.Screen name="expense/new" options={{ presentation: "modal" }} />
         <Stack.Screen name="expense/[id]" />
         <Stack.Screen name="person/[id]" />

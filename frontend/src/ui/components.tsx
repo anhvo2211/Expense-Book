@@ -209,6 +209,7 @@ export function ListRow({
   subtitle,
   right,
   rightSub,
+  action,
   onPress,
   last,
 }: {
@@ -217,6 +218,7 @@ export function ListRow({
   subtitle?: string;
   right?: string;
   rightSub?: string;
+  action?: ReactNode; // a control after the right text, e.g. a Delete link
   onPress?: () => void;
   last?: boolean;
 }) {
@@ -239,6 +241,7 @@ export function ListRow({
           {rightSub ? <Text style={styles.rowSub}>{rightSub}</Text> : null}
         </View>
       )}
+      {action}
     </Pressable>
   );
 }

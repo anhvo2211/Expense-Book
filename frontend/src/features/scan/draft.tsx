@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { centsToInput, lineCents, parseCents } from "@/lib/money";
 import { todayIso } from "@/lib/dates";
+import { newPlace, type PlaceDraft } from "@/features/expenses/places";
 
 /** Cells below this OCR confidence are highlighted (design.md section 4). */
 export const LOW_CONFIDENCE = 90;
@@ -13,7 +14,8 @@ export interface DraftItem {
   key: string;
   name: string;
   qty: string;
-  price: string; // unit price
+  price: string; // unit price, as printed
+  discount: string; // amount off this line, "" or "0.00" for none
   confidence: number | null; // null for manual rows
   mode: ShareMode;
   some: string[]; // user ids when mode = "some"
@@ -21,8 +23,7 @@ export interface DraftItem {
 
 export interface ExpenseDraft {
   attachmentId: number | null;
-  merchantName: string;
-  merchantAddress: string;
+  places: PlaceDraft[]; // where the money was spent; the first one comes from the scan
   date: string;
   tax: string;
   tip: string;
@@ -36,6 +37,10 @@ export interface ExpenseDraft {
   payer: string | null; // null = me
 }
 
+export function blankItem(): DraftItem {
+  return { key: newKey(), name: "", qty: "1", price: "", discount: "", confidence: null, mode: "all", some: [] };
+}
+
 /** Shape returned by the scan-receipt Edge Function (backend/supabase/functions/scan-receipt/parse.ts). */
 export interface ReceiptDraft {
   merchant_name: { value: string | null; confidence: number };
@@ -45,7 +50,7 @@ export interface ReceiptDraft {
   tax_cents: { value: number | null; confidence: number };
   tip_cents: { value: number | null; confidence: number };
   total_cents: { value: number | null; confidence: number };
-  items: { name: string; quantity: number; unit_price_cents: number; line_total_cents: number; confidence: number }[];
+  items: { name: string; quantity: number; unit_price_cents: number; discount_cents: number; line_total_cents: number; confidence: number }[];
   warnings: string[];
 }
 
@@ -58,8 +63,7 @@ export function newKey(): string {
 export function emptyDraft(date = todayIso()): ExpenseDraft {
   return {
     attachmentId: null,
-    merchantName: "",
-    merchantAddress: "",
+    places: [newPlace()],
     date,
     tax: "0.00",
     tip: "0.00",
@@ -79,8 +83,7 @@ export function draftFromScan(attachmentId: number, r: ReceiptDraft): ExpenseDra
   return {
     ...emptyDraft(r.occurred_on.value ?? todayIso()),
     attachmentId,
-    merchantName: r.merchant_name.value ?? "",
-    merchantAddress: r.merchant_address.value ?? "",
+    places: [newPlace(r.merchant_name.value ?? "", r.merchant_address.value ?? "")],
     tax: centsToInput(r.tax_cents.value ?? 0),
     tip: centsToInput(r.tip_cents.value ?? 0),
     total: r.total_cents.value !== null ? centsToInput(r.total_cents.value) : "",
@@ -89,6 +92,7 @@ export function draftFromScan(attachmentId: number, r: ReceiptDraft): ExpenseDra
       name: i.name,
       qty: String(i.quantity),
       price: centsToInput(i.unit_price_cents),
+      discount: i.discount_cents ? centsToInput(i.discount_cents) : "",
       confidence: i.confidence,
       mode: "all",
       some: [],
@@ -119,10 +123,19 @@ export function parseQty(s: string): number | null {
   return q > 0 ? q : null;
 }
 
+/** The discount in cents (0 when blank), or null when it does not parse. */
+export function itemDiscountCents(i: DraftItem): number | null {
+  return i.discount.trim() === "" ? 0 : parseCents(i.discount);
+}
+
+/** quantity * price - discount, in cents, or null when a cell does not parse or the discount exceeds the price. */
 export function itemLineCents(i: DraftItem): number | null {
   const q = parseQty(i.qty);
   const p = parseCents(i.price, { allowNegative: true });
-  return q === null || p === null ? null : lineCents(q, p);
+  const d = itemDiscountCents(i);
+  if (q === null || p === null || d === null) return null;
+  const gross = lineCents(q, p);
+  return d > Math.max(gross, 0) ? null : gross - d;
 }
 
 export function draftTotals(d: ExpenseDraft): DraftTotals {

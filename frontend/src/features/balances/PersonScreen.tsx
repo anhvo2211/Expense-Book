@@ -25,7 +25,7 @@ export default function PersonScreen() {
     const expenses = unwrap(
       await supabase
         .from("v_my_expenses")
-        .select("transaction_id, occurred_on, merchant_name, description, total_amount, my_share, i_paid, paid_by_name, currency")
+        .select("transaction_id, occurred_on, place_names, description, total_amount, my_share, i_paid, paid_by_name, currency")
         .or(filter)
         .order("occurred_on", { ascending: false })
         .limit(50),
@@ -95,7 +95,7 @@ export default function PersonScreen() {
         {data.data.expenses.map((e, i, all) => (
           <ListRow
             key={e.transaction_id}
-            title={e.merchant_name ?? e.description ?? "Expense"}
+            title={e.place_names ?? e.description ?? "Expense"}
             subtitle={`${formatShortDate(e.occurred_on ?? "")} · ${e.i_paid ? "you paid" : `${e.paid_by_name} paid`} ${formatMoney(e.total_amount, e.currency ?? currency)}`}
             right={formatMoney(e.my_share, e.currency ?? currency)}
             rightSub="your share"

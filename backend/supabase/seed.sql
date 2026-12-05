@@ -65,7 +65,7 @@ select public.create_expense(
   '11111111-1111-1111-1111-111111111111',
   (select account_id from public.accounts where user_id = '11111111-1111-1111-1111-111111111111' and name = 'Visa'),
   '{"name": "Nonna''s Trattoria"}',
-  (select category_id from public.categories where user_id is null and name = 'Dining'),
+  (select category_id from public.categories where user_id = '11111111-1111-1111-1111-111111111111' and name = 'Food'),
   null, 0, 0, 50.00,
   '[]', null, null, 'Dinner');
 
@@ -81,14 +81,25 @@ select public.create_transfer(
   (select account_id from public.accounts where user_id = '11111111-1111-1111-1111-111111111111' and name = 'Everyday Debit'),
   200.00, current_date - 1, 'Borrowed from Mom');
 
--- The Trader Joe's receipt from design.md section 4, shared with Bob and Carol
+-- One errand, two places: a $30 Shopping expense at a pharmacy and a bookstore
+select public.create_expense(
+  current_date - 3,
+  '11111111-1111-1111-1111-111111111111',
+  (select account_id from public.accounts where user_id = '11111111-1111-1111-1111-111111111111' and name = 'Everyday Debit'),
+  '[{"name": "Walgreens"}, {"name": "Green Apple Books", "address": "506 Clement St"}]',
+  (select category_id from public.categories where user_id = '11111111-1111-1111-1111-111111111111' and name = 'Shopping'),
+  null, 0, 0, 30.00,
+  '[]', null, null, 'Errands');
+
+-- The Trader Joe's receipt from design.md section 4, shared with Bob and Carol.
+-- The chips had a $1.00 instant saving, folded into the item as a discount.
 select public.create_expense(
   current_date,
   '11111111-1111-1111-1111-111111111111',
   (select account_id from public.accounts where user_id = '11111111-1111-1111-1111-111111111111' and name = 'Everyday Debit'),
   '{"name": "TRADER JOE''S #552", "address": "1 Market St"}',
-  (select category_id from public.categories where user_id is null and name = 'Groceries'),
-  20.00, 1.60, 0, 21.60,
+  (select category_id from public.categories where user_id = '11111111-1111-1111-1111-111111111111' and name = 'Food'),
+  19.00, 1.60, 0, 20.60,
   jsonb_build_array(
     jsonb_build_object('name', 'Milk',        'quantity', 1, 'unit_price', 4.00, 'ocr_confidence', 98,
       'shared_with', jsonb_build_array('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222',
@@ -98,7 +109,7 @@ select public.create_expense(
                                        (select user_id from public.profiles where display_name = 'Carol' and is_guest))),
     jsonb_build_object('name', 'Shampoo',     'quantity', 1, 'unit_price', 9.00, 'ocr_confidence', 95,
       'shared_with', jsonb_build_array('11111111-1111-1111-1111-111111111111')),
-    jsonb_build_object('name', 'Chips',       'quantity', 1, 'unit_price', 5.00, 'ocr_confidence', 97,
+    jsonb_build_object('name', 'Chips',       'quantity', 1, 'unit_price', 5.00, 'discount', 1.00, 'ocr_confidence', 97,
       'shared_with', jsonb_build_array('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222'))
   ),
   null, null, null);

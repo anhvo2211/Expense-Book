@@ -5,7 +5,7 @@ import { errorMessage } from "@/lib/supabase";
 import { Button, Card, ErrorText, Muted, Screen } from "@/ui/components";
 import { colors } from "@/ui/theme";
 import { pickPhoto, scanReceipt, uploadReceipt, type PhotoSource } from "./api";
-import { draftFromScan, emptyDraft, newKey, useDraft } from "./draft";
+import { draftFromScan, emptyDraft, blankItem, useDraft } from "./draft";
 
 export default function ScanStartScreen() {
   const userId = useUserId();
@@ -39,7 +39,7 @@ export default function ScanStartScreen() {
   function manual(keepPhoto: boolean) {
     const d = emptyDraft(date ?? undefined);
     d.attachmentId = keepPhoto ? failedAttachment : null;
-    d.items = [{ key: newKey(), name: "", qty: "1", price: "", confidence: null, mode: "all", some: [] }];
+    d.items = [blankItem()];
     setDraft(d);
     router.push("/scan/review");
   }

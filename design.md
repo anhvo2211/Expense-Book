@@ -1,6 +1,6 @@
 # Spending Tracker: Design
 
-Status: phases 1-4 built, 2026-12-03. Database: Supabase (Postgres 17 locally). Analytics (section 10) is not built yet.
+Status: phases 1-4 built, 2026-12-03; sign-up codes, first-run setup, per-user categories, item discounts and multiple places added 2026-12-05. Database: Supabase (Postgres 17 locally). Analytics (section 10) is not built yet.
 
 ## 1. Goal
 
@@ -63,7 +63,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-  S[Sign up / Log in] --> W[Add first account<br/>type + opening balance] --> H[Home<br/>net worth, month total, debts]
+  S[Sign up / Log in] --> V[Enter 6-digit<br/>email code] --> W[First-run setup<br/>accounts + current balances] --> H[Home<br/>net worth, month total, debts]
   H --> AC[Accounts] --> AT[Custom types<br/>asset or liability]
   H --> C[Calendar] --> D[Day view] --> E[Expense detail]
   H --> A[Add expense] --> SC[Scan receipt - optional] --> RV[Review items] --> SH[Share items] --> WP[Who paid? Save]
@@ -74,10 +74,12 @@ flowchart TD
 
 | Flow | What the user does | What the database does |
 | --- | --- | --- |
-| Sign up | Email + password, then adds a first account (type, name, opening balance) | Trigger inserts `profiles`; `create_wallet` inserts an `accounts` row and an `opening` transaction against the system External account |
-| Home | Sees net worth (assets minus liabilities), this month's spending, and what friends owe or are owed | Net worth query (section 8) |
+| Sign up | Email + password, then types the 6-digit code from the confirmation email (no link to click) | Supabase Auth sends `{{ .Token }}` (templates in `backend/supabase/templates/`); the app calls `verifyOtp({ type: 'email' })`. Trigger inserts `profiles` and the user's default categories |
+| First-run setup | Shown while the user owns no accounts at all. Adds the accounts they use (Cash and Debit Card suggested, any type addable) and the amount in each now; every amount is required, 0 allowed | `create_wallets` calls `create_wallet` for each in one database transaction: an `accounts` row plus an `opening` transaction against the system External account. Whether setup is needed is derived (no accounts), not stored |
+| Categories | Adds, renames or deletes any category, the defaults included | Direct writes to `categories`, limited by RLS to the user's own rows; deleting one sets `category_id` to NULL on its expenses and items |
+| Home | Sees net worth (assets minus liabilities), this month's spending, and what friends owe or are owed. With no friends, guests or requests yet, an "Add a friend" button | Net worth query (section 8) |
 | Accounts | Adds, renames or archives accounts; creates custom types, each marked asset or liability | `create_wallet`, `create_account_type`, `archive_account` (only at zero balance) |
-| Add expense | Amount, category, wallet, date (prefilled when started from a calendar day), optional scan and split | `create_expense` RPC: 1 transaction, items, item splits, expense splits, ledger entries, all in one database transaction |
+| Add expense | Amount, one or more places, category, wallet, date (prefilled when started from a calendar day), optional scan and split | `create_expense` RPC: 1 transaction, items, item splits, expense splits, ledger entries, all in one database transaction |
 | Calendar | Month grid shaded by daily total; tap a day, then an expense | Read-only: calendar query (section 8) |
 | Transfer | Pick from and to account (own accounts), amount, note. Paying a credit card bill or repaying an Owe account is a transfer | `create_transfer` RPC: 1 transaction + 2 ledger entries (-X, +X); not counted as spending |
 | Owe / Owed | List of people with net amounts; tap a person; Settle up | Reads `v_my_friends` / `v_my_balances`; `settle_up` RPC records a settlement in either direction (section 7) |
@@ -93,7 +95,7 @@ flowchart LR
 
 1. **Scan.** The app uploads the photo to `receipts/{user_id}/{uuid}.jpg` and inserts an `attachments` row (`transaction_id` is NULL until Save, `ocr_status = 'pending'`).
 2. **OCR.** The app shrinks the photo to 1280 px wide (JPEG 0.6, under OCR.space's 1 MB free-tier limit), uploads it, and calls the `scan-receipt` Edge Function with the `attachment_id`. The function downloads the image, calls OCR.space, saves the full response to `attachments.ocr_raw`, and returns a draft: merchant name and address, date, subtotal, tax, tip, total and line items, each with a confidence score (section 9).
-3. **Review.** The draft is shown as an editable table. Cells below 90% confidence are highlighted (`LOW_CONFIDENCE` in `frontend/src/features/scan/draft.tsx`). Next is blocked until items + tax + tip = total (checked in integer cents).
+3. **Review.** The draft is shown as an editable table (name, quantity, price each, discount). The scanned store becomes the first place; the user can add more. Cells below 90% confidence are highlighted (`LOW_CONFIDENCE` in `frontend/src/features/scan/draft.tsx`). Next is blocked until items + tax + tip = total (checked in integer cents).
 4. **Pick people.** Friends or a group; the user is always included.
 5. **Assign.** Each row gets **All** (everyone picked), **Some** (choose people) or **None** (only the user). An item is split equally among the people on it.
 6. **Who paid.** **Me**: the others owe the user. **A friend**: pick which friend; everyone else, including the user, owes them. This sets `transactions.paid_by`.
@@ -128,9 +130,10 @@ erDiagram
   ACCOUNT_TYPES ||--o{ ACCOUNTS : classifies
   PROFILES ||--o{ ACCOUNT_TYPES : "custom types"
   PROFILES ||--o{ TRANSACTIONS : "paid_by"
-  MERCHANTS ||--o{ TRANSACTIONS : "where"
+  TRANSACTIONS ||--o{ TRANSACTION_PLACES : "where"
+  MERCHANTS ||--o{ TRANSACTION_PLACES : "is a place of"
+  PROFILES ||--o{ CATEGORIES : owns
   CATEGORIES ||--o{ TRANSACTIONS : categorizes
-  CATEGORIES ||--o{ CATEGORIES : parent
   GROUPS ||--o{ TRANSACTIONS : "shared in"
   TRANSACTIONS ||--|{ LEDGER_ENTRIES : posts
   ACCOUNTS ||--o{ LEDGER_ENTRIES : "moves money"
@@ -236,13 +239,15 @@ create table public.accounts (
 -- at most one default wallet per user (partial unique index)
 create unique index accounts_one_default on public.accounts (user_id) where is_default;
 
+-- Flat and owned: each user gets a copy of the defaults (Food, Transport,
+-- Shopping, Bills, Entertainment, Health, Travel, Other) at sign-up and can
+-- add, rename or delete any of them. No built-in rows, no subcategories.
 create table public.categories (
   category_id bigint generated always as identity primary key,
-  user_id     uuid references public.profiles(user_id) on delete cascade,  -- NULL = built-in
-  parent_id   bigint references public.categories(category_id),
-  name        text not null,
-  unique nulls not distinct (user_id, parent_id, name)
+  user_id     uuid not null references public.profiles(user_id) on delete cascade,
+  name        text not null
 );
+create unique index categories_user_id_name_key on public.categories (user_id, lower(name));
 
 create table public.merchants (
   merchant_id     bigint generated always as identity primary key,
@@ -260,8 +265,7 @@ create table public.transactions (
   paid_by        uuid not null references public.profiles(user_id),
   created_by     uuid not null references public.profiles(user_id),
   occurred_on    date not null,                       -- user's local date
-  merchant_id    bigint references public.merchants(merchant_id),
-  category_id    bigint references public.categories(category_id),
+  category_id    bigint references public.categories(category_id) on delete set null,
   group_id       bigint references public.groups(group_id),
   description    text,
   subtotal       numeric(12,2),
@@ -297,11 +301,20 @@ create table public.transaction_items (
   transaction_id bigint not null references public.transactions(transaction_id) on delete cascade,
   name           text not null,
   quantity       numeric(10,3) not null default 1 check (quantity > 0),
-  unit_price     numeric(12,2) not null,                  -- negative allowed for discounts
-  line_total     numeric(12,2) generated always as (round(quantity * unit_price, 2)) stored,
-  category_id    bigint references public.categories(category_id),
+  unit_price     numeric(12,2) not null,                  -- as printed; negative for a whole-order discount line
+  discount_amount numeric(12,2) not null default 0 check (discount_amount >= 0),  -- taken off this item
+  line_total     numeric(12,2) generated always as (round(quantity * unit_price, 2) - discount_amount) stored,
+  category_id    bigint references public.categories(category_id) on delete set null,
   source         public.item_source not null default 'manual',
   ocr_confidence numeric(5,2)                             -- 0 to 100, NULL for manual
+);
+
+-- Where: an expense can happen at several places, in order.
+create table public.transaction_places (
+  transaction_id bigint not null references public.transactions(transaction_id) on delete cascade,
+  merchant_id    bigint not null references public.merchants(merchant_id),
+  position       int    not null default 0,
+  primary key (transaction_id, merchant_id)
 );
 
 -- Sharing --------------------------------------------------------------
@@ -330,7 +343,7 @@ create table public.settlements (
 );
 ```
 
-Fifteen tables. The migrations add a few columns not shown here: `updated_at` on `profiles`, `accounts` and `transactions` (for incremental extraction), `transaction_items.position`, `attachments.ocr_error`, and `categories.icon`. `account_types` is a table rather than an enum because users add their own types. `item_splits` has no ratio column because the ratio (1 / number of people on the item) can be derived, so storing it would duplicate data.
+Sixteen tables. `transaction_places` replaced `transactions.merchant_id` so a place is stored once per expense however many there are. An item discount lives on its item (not as a separate negative line) so whoever shares the item shares its discount. The migrations add a few columns not shown here: `updated_at` on `profiles`, `accounts` and `transactions` (for incremental extraction), `transaction_items.position`, `attachments.ocr_error`, and `categories.icon`. `account_types` is a table rather than an enum because users add their own types. `item_splits` has no ratio column because the ratio (1 / number of people on the item) can be derived, so storing it would duplicate data.
 
 ### 5.3 Invariants enforced in the database
 
@@ -465,6 +478,7 @@ create policy "owners read their entries" on public.ledger_entries
 | Function | Writes | Key checks |
 | --- | --- | --- |
 | `create_account_type(name, nature, icon)` | account_types | Name unique per user; nature is asset or liability |
+| `create_wallets(wallets, occurred_on)` | as `create_wallet`, for each | First-run setup: 1 to 20 wallets, all or nothing; each validated by `create_wallet` |
 | `create_wallet(name, account_type_id, opening_balance, credit_limit)` | accounts, transactions, ledger_entries | Type is built-in or the caller's own; a liability's opening balance is the amount owed and is stored negative; `credit_limit` only for liabilities; the first asset account becomes the default |
 | `archive_account(account_id)` | accounts | Owner only; balance must be 0 |
 | `create_expense(...)` | merchants, transactions, transaction_items, item_splits, expense_splits, ledger_entries, attachments link | Caller is the payer or in the split; attachment belongs to caller; totals add up; every person is a friend or group member |
@@ -485,13 +499,13 @@ create function public.create_expense(
   p_occurred_on   date,
   p_paid_by       uuid,
   p_account_id    bigint  default null,  -- payer's wallet; NULL when a friend paid
-  p_merchant      jsonb   default null,  -- {"name": "...", "address": "..."}
+  p_merchant      jsonb   default null,  -- one place {"name", "address"} or an array of up to 10, in order
   p_category_id   bigint  default null,
   p_subtotal      numeric default null,
   p_tax           numeric default 0,
   p_tip           numeric default 0,
   p_total         numeric default null,  -- required; validated inside
-  p_items         jsonb   default '[]',  -- [{"name", "quantity", "unit_price", "ocr_confidence", "category_id", "shared_with": [uuid, ...]}]
+  p_items         jsonb   default '[]',  -- [{"name", "quantity", "unit_price", "discount", "ocr_confidence", "category_id", "shared_with": [uuid, ...]}]
   p_split_with    uuid[]  default null,  -- used only when p_items is empty: equal split of the total
   p_attachment_id bigint  default null,
   p_description   text    default null
@@ -617,6 +631,8 @@ Positive `a_owes_b` means A owes B; negative means B owes A. The app filters wit
 2. Downloads the image from Storage as the user and sends it to OCR.space (`OCREngine=2`, `isTable=true`, so each receipt line stays on one text line).
 3. Saves the full response to `attachments.ocr_raw` and sets `ocr_status = 'done'` (or `'failed'` with `ocr_error`). Clients have no update privilege on attachments, so only this step uses the admin client, and only for the row step 1 proved the caller owns.
 4. Parses the text (`parse.ts`, unit-tested in `parse_test.ts`) into a draft: merchant and address, date, subtotal, tax, tip, total and line items (`5 @ 0.40` lines, leading quantities, discounts). All amounts are integer cents.
+   - **Discounts.** A discount line ("INSTANT SAVINGS 1.00-", "COUPON", "PRICE CUT", a Costco "/1234567 1.50-" line, or any negative amount) before the subtotal is folded into the item above it as `discount_cents`. One after the subtotal applies to the whole order: it becomes its own negative line and the subtotal is reduced to match. Recaps such as "YOU SAVED 3.00" are ignored, and so is anything after the total (payment echoes).
+   - **Codes.** Item names keep only the words: UPC/SKU/PLU digit runs (4+ digits), tokens with 5+ digits, labelled codes ("SKU 123", "#4432") and the one-letter tax/department flags beside them are removed (`stripCodes`). Sizes such as "12OZ" or "1000ML" are kept.
 5. Returns the draft to the app. Nothing is written to `transactions` until the user saves.
 
 OCR.space returns no per-word confidence. Each field instead gets a parser confidence (0 to 100) for how sure the parser is that it read the field correctly. Confidence is lowered when a quantity comes from a separate line, a name looks like OCR noise, a decimal comma is used, or the numbers disagree (items ≠ subtotal, subtotal + tax + tip ≠ total). Missing totals are computed and flagged.
@@ -629,13 +645,14 @@ Because the raw JSON is kept, `reparse: true` parses the stored `ocr_raw` again 
 
 | Table | Type | Grain (one row per...) | Columns |
 | --- | --- | --- | --- |
-| `fact_expense_share` | Transaction fact | person per expense | `date_key`, `user_key`, `category_key`, `merchant_key`, `group_key`; `share_amount`, `paid_amount`, `item_count`, `has_receipt` |
+| `fact_expense_share` | Transaction fact | person per expense | `date_key`, `user_key`, `category_key`, `group_key`; `share_amount`, `paid_amount`, `item_count`, `has_receipt` |
+| `bridge_expense_place` | Bridge | place per expense | `transaction_id`, `merchant_key`, `position` (an expense can have several places) |
 | `fact_account_balance_daily` | Periodic snapshot | account per day | `date_key`, `account_key`; `inflow`, `outflow`, `closing_balance` |
 | `fact_receipt_item` | Transaction fact | receipt line | `date_key`, `user_key`, `category_key`, `merchant_key`; `quantity`, `line_total` |
 | `dim_account` | Dimension | account | `account_key`, `account_id`, `account_name`, `type_name`, `nature` (asset or liability) |
 | `dim_date` | Dimension | day | `date_key` (20261203), `day_of_week`, `is_weekend`, `month`, `quarter`, `year` |
 | `dim_user` | Dimension, SCD type 2 | user version | `user_key`, `user_id`, `home_currency`, `valid_from`, `valid_to`, `is_current` |
-| `dim_category` | Dimension | category | `category_key`, `category_name`, `parent_category_name` (flattened) |
+| `dim_category` | Dimension | category | `category_key`, `category_name`, `user_key` (categories are per user and flat) |
 | `dim_merchant` | Dimension | merchant | `merchant_key`, `merchant_id`, `normalized_name`, `address` |
 | `dim_group` | Dimension | group | `group_key`, `group_name`, `member_count` |
 

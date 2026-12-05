@@ -3,11 +3,12 @@ import { useEffect } from "react";
 import { Pressable, Text, TextInput, View, type StyleProp, type TextStyle } from "react-native";
 import { useCurrency } from "@/features/auth/AuthProvider";
 import { useAccounts } from "@/features/accounts/queries";
+import { PlacesEditor } from "@/features/expenses/places";
 import { useCategories } from "@/features/expenses/queries";
 import { formatCents } from "@/lib/money";
 import { Button, Card, Chip, ChipRow, ErrorText, Field, LinkText, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors, radius } from "@/ui/theme";
-import { draftTotals, itemLineCents, LOW_CONFIDENCE, newKey, useDraft } from "./draft";
+import { blankItem, draftTotals, itemLineCents, LOW_CONFIDENCE, useDraft } from "./draft";
 
 function Steps({ at }: { at: 1 | 2 }) {
   return (
@@ -61,7 +62,7 @@ export default function ReviewScreen() {
         <>
           <Text style={{ textAlign: "center", fontWeight: "600", color: t.balanced ? colors.success : colors.warning }}>
             {!t.valid
-              ? "Fill in every item name, quantity and price."
+              ? "Fill in every item name, quantity and price. A discount cannot be more than the item's price."
               : t.balanced
                 ? "Items + tax + tip match the total"
                 : `Items + tax + tip = ${formatCents(t.itemsCents + t.taxCents + t.tipCents, currency)}, but the total is ${formatCents(t.totalCents, currency)}`}
@@ -71,7 +72,11 @@ export default function ReviewScreen() {
       }
     >
       <Steps at={1} />
-      <Field label="Store" value={draft.merchantName} onChangeText={(v) => set({ merchantName: v })} style={draft.lowConfidence.merchant ? lowCell : undefined} />
+      <PlacesEditor
+        places={draft.places}
+        onChange={(places) => setDraft((d) => ({ ...d, places, lowConfidence: { ...d.lowConfidence, merchant: false } }))}
+        highlightFirst={draft.lowConfidence.merchant}
+      />
       <Field
         label="Date (YYYY-MM-DD)"
         value={draft.date}
@@ -92,8 +97,9 @@ export default function ReviewScreen() {
       <View style={{ gap: 8 }}>
         <View style={{ flexDirection: "row", gap: 4 }}>
           <Text style={{ flex: 1, fontSize: 12, color: colors.muted }}>Item</Text>
-          <Text style={{ width: 44, fontSize: 12, color: colors.muted }}>Qty</Text>
-          <Text style={{ width: 66, fontSize: 12, color: colors.muted }}>Price each</Text>
+          <Text style={{ width: 40, fontSize: 12, color: colors.muted }}>Qty</Text>
+          <Text style={{ width: 60, fontSize: 12, color: colors.muted }}>Price each</Text>
+          <Text style={{ width: 52, fontSize: 12, color: colors.muted }}>Discount</Text>
           <Text style={{ width: 58, fontSize: 12, color: colors.muted, textAlign: "right" }}>Amount</Text>
           <View style={{ width: 20 }} />
         </View>
@@ -110,19 +116,27 @@ export default function ReviewScreen() {
                 accessibilityLabel="Item name"
               />
               <TextInput
-                style={[cell, low, { width: 44 }]}
+                style={[cell, low, { width: 40 }]}
                 value={item.qty}
                 onChangeText={(v) => updateItem(item.key, { qty: v, confidence: null })}
                 keyboardType="decimal-pad"
                 accessibilityLabel="Quantity"
               />
               <TextInput
-                style={[cell, low, { width: 66 }]}
+                style={[cell, low, { width: 60 }]}
                 value={item.price}
                 onChangeText={(v) => updateItem(item.key, { price: v, confidence: null })}
                 keyboardType="numbers-and-punctuation"
                 placeholder="0.00"
                 accessibilityLabel="Price each"
+              />
+              <TextInput
+                style={[cell, low, { width: 52 }]}
+                value={item.discount}
+                onChangeText={(v) => updateItem(item.key, { discount: v, confidence: null })}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+                accessibilityLabel="Discount on this item"
               />
               <Text style={{ width: 58, textAlign: "right", color: colors.text, fontVariant: ["tabular-nums"] }}>
                 {line === null ? "—" : formatCents(line, currency)}
@@ -139,9 +153,7 @@ export default function ReviewScreen() {
           );
         })}
         <LinkText
-          onPress={() =>
-            setDraft((d) => ({ ...d, items: [...d.items, { key: newKey(), name: "", qty: "1", price: "", confidence: null, mode: "all", some: [] }] }))
-          }
+          onPress={() => setDraft((d) => ({ ...d, items: [...d.items, blankItem()] }))}
         >
           + Add item
         </LinkText>
@@ -172,7 +184,9 @@ export default function ReviewScreen() {
         ))}
       </View>
 
-      <SectionTitle>Category</SectionTitle>
+      <Muted>Discount: the amount taken off that item (for example an instant saving printed under it). Whoever shares the item shares its discount.</Muted>
+
+      <SectionTitle right={<LinkText onPress={() => router.push("/categories")}>Edit</LinkText>}>Category</SectionTitle>
       <ChipRow>
         {(categories.data ?? []).map((c) => (
           <Chip key={c.category_id} label={c.label} on={c.category_id === draft.categoryId} onPress={() => set({ categoryId: c.category_id })} />

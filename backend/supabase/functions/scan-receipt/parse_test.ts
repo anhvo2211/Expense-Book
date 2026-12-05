@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { findDate, parseReceipt } from "./parse.ts";
+import { findDate, parseReceipt, stripCodes } from "./parse.ts";
 
 const TRADER_JOES = `TRADER JOE'S #552
 1 Market St
@@ -55,7 +55,7 @@ Total 14.15`);
   assertEquals(d.total_cents.value, 1415);
   assertEquals(d.tip_cents.value, 200);
   assertEquals(d.items.length, 2);
-  assertEquals(d.items[1], { name: "CROISSANT", quantity: 1, unit_price_cents: 425, line_total_cents: 425, confidence: 96 });
+  assertEquals(d.items[1], { name: "CROISSANT", quantity: 1, unit_price_cents: 425, discount_cents: 0, line_total_cents: 425, confidence: 96 });
 });
 
 Deno.test("missing total is computed and flagged", () => {
@@ -71,9 +71,79 @@ Deno.test("items that disagree with the subtotal are flagged", () => {
   assertEquals(d.warnings.length > 0, true);
 });
 
-Deno.test("discount lines are negative", () => {
-  const d = parseReceipt(`SHOP\nAPPLE 3.00\nCOUPON 1.00-\nSUBTOTAL 2.00\nTOTAL 2.00`);
-  assertEquals(d.items.map((i) => i.line_total_cents), [300, -100]);
+Deno.test("a discount under an item is folded into that item", () => {
+  const d = parseReceipt(`SHOP\n2026-12-01\nAPPLE 3.00\nCOUPON 1.00-\nSUBTOTAL 2.00\nTOTAL 2.00`);
+  assertEquals(d.items.map((i) => [i.name, i.unit_price_cents, i.discount_cents, i.line_total_cents]), [["APPLE", 300, 100, 200]]);
+  assertEquals(d.warnings, []);
+});
+
+const WALMART = `WALMART
+Supercenter
+1150 Main St
+Springfield IL 62701
+ST# 05555 OP# 009 TE# 09 TR# 01234
+GV MILK 007874235186 F 3.48 N
+BANANAS 000000004011 F 1.20 N
+OREO 004400003221 F 4.98 N
+INSTANT SAVINGS 1.00-
+TIDE PODS 003700087654 7.97 X
+PRICE CUT 2.00 -
+SUBTOTAL 14.63
+TAX 1 7.250 % 1.06
+TOTAL 15.69
+DEBIT TEND 15.69
+YOU SAVED 3.00
+12/02/2026 14:21:07`;
+
+Deno.test("item codes and tax flags are dropped; discounts attach to their item", () => {
+  const d = parseReceipt(WALMART);
+  assertEquals(d.items.map((i) => [i.name, i.unit_price_cents, i.discount_cents, i.line_total_cents]), [
+    ["GV MILK", 348, 0, 348],
+    ["BANANAS", 120, 0, 120],
+    ["OREO", 498, 100, 398],
+    ["TIDE PODS", 797, 200, 597],
+  ]);
+  assertEquals(d.subtotal_cents.value, 1463);
+  assertEquals(d.tax_cents.value, 106);
+  assertEquals(d.total_cents.value, 1569);
+  assertEquals(d.occurred_on.value, "2026-12-02");
+  assertEquals(d.warnings, []);
+  assertEquals(d.items.every((i) => i.confidence >= 90), true);
+});
+
+Deno.test("Costco-style leading flags, item numbers and slash discount lines", () => {
+  const d = parseReceipt(`COSTCO WHOLESALE
+12/01/2026
+E 1234567 KS WATER 4.99 A
+0000345678 / 1234567 1.50-
+E 98765 ROTISSERIE 4.99
+SUBTOTAL 8.48
+TOTAL 8.48`);
+  assertEquals(d.items.map((i) => [i.name, i.unit_price_cents, i.discount_cents, i.line_total_cents]), [
+    ["KS WATER", 499, 150, 349],
+    ["ROTISSERIE", 499, 0, 499],
+  ]);
+  assertEquals(d.warnings, []);
+});
+
+Deno.test("a discount after the subtotal is a whole-order line", () => {
+  const d = parseReceipt(`SHOP\n2026-12-01\nAPPLE 3.00\nPEAR 2.00\nSUBTOTAL 5.00\nCOUPON 1.00-\nTAX 0.40\nTOTAL 4.40`);
+  assertEquals(d.items.map((i) => [i.name, i.line_total_cents]), [["APPLE", 300], ["PEAR", 200], ["COUPON", -100]]);
+  assertEquals(d.subtotal_cents.value, 400);
+  assertEquals(d.warnings, []);
+});
+
+Deno.test("savings summaries and payment lines after the total are ignored", () => {
+  const d = parseReceipt(`SHOP\nAPPLE 3.00\nTOTAL 3.00\nVISA -3.00\nTOTAL SAVINGS 1.00`);
+  assertEquals(d.items.map((i) => i.name), ["APPLE"]);
+});
+
+Deno.test("sizes and words with digits are kept", () => {
+  assertEquals(stripCodes("COKE 12OZ 6 PK"), "COKE 12OZ 6 PK");
+  assertEquals(stripCodes("WATER 1000ML"), "WATER 1000ML");
+  assertEquals(stripCodes("VITAMIN C"), "VITAMIN C");
+  assertEquals(stripCodes("SKU 12345 PAPER TOWELS"), "PAPER TOWELS");
+  assertEquals(stripCodes("CHIPS #4432"), "CHIPS");
 });
 
 Deno.test("dates", () => {

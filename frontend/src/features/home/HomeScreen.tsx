@@ -81,7 +81,13 @@ export default function HomeScreen() {
 
       <SectionTitle right={<LinkText onPress={() => router.push("/balances")}>See all</LinkText>}>Friends</SectionTitle>
       <View>
-        {owing.length === 0 && <Empty>Nobody owes anybody.</Empty>}
+        {friends.data?.length === 0 && (
+          <Card>
+            <Muted>Add friends to split bills and keep track of who owes whom.</Muted>
+            <Button title="+ Add a friend" onPress={() => router.push("/friends")} />
+          </Card>
+        )}
+        {!!friends.data?.length && owing.length === 0 && <Empty>Nobody owes anybody.</Empty>}
         {owing.map((f, i) => {
           const bal = f.balance ?? 0;
           return (

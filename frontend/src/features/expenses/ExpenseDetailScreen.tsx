@@ -22,14 +22,14 @@ export default function ExpenseDetailScreen() {
       await supabase
         .from("transactions")
         .select(
-          "transaction_id, occurred_on, description, subtotal, tax_amount, tip_amount, total_amount, currency, paid_by, created_by, merchants(name, address), categories(name)",
+          "transaction_id, occurred_on, description, subtotal, tax_amount, tip_amount, total_amount, currency, paid_by, created_by, transaction_places(position, merchants(name, address)), categories(name)",
         )
         .eq("transaction_id", txnId)
         .single(),
     );
     const [splits, items, attachments] = await Promise.all([
       supabase.from("expense_splits").select("user_id, share_amount, profiles(display_name)").eq("transaction_id", txnId).order("share_amount", { ascending: false }),
-      supabase.from("transaction_items").select("item_id, name, quantity, unit_price, line_total, ocr_confidence, item_splits(user_id)").eq("transaction_id", txnId).order("position"),
+      supabase.from("transaction_items").select("item_id, name, quantity, unit_price, discount_amount, line_total, ocr_confidence, item_splits(user_id)").eq("transaction_id", txnId).order("position"),
       supabase.from("attachments").select("attachment_id, storage_path").eq("transaction_id", txnId),
     ]);
     const photos = await Promise.all(unwrap(attachments).map((a) => receiptUrl(a.storage_path)));
@@ -48,6 +48,7 @@ export default function ExpenseDetailScreen() {
   const cur = txn.currency;
   const names = new Map(splits.map((s) => [s.user_id, s.user_id === me ? "You" : (s.profiles?.display_name ?? "Someone")]));
   const payerName = txn.paid_by === me ? "You" : (names.get(txn.paid_by) ?? "A friend");
+  const places = [...txn.transaction_places].sort((a, b) => a.position - b.position).map((p) => p.merchants);
 
   function confirmDelete() {
     Alert.alert("Delete expense?", "This also changes what friends owe.", [
@@ -65,17 +66,27 @@ export default function ExpenseDetailScreen() {
   }
 
   return (
-    <Screen title={txn.merchants?.name ?? txn.description ?? "Expense"} back refreshing={detail.loading} onRefresh={detail.reload}>
+    <Screen title={places.map((p) => p.name).join(", ") || txn.description || "Expense"} back refreshing={detail.loading} onRefresh={detail.reload}>
       <View style={{ gap: 4 }}>
         <Muted>
           {formatLongDate(txn.occurred_on)}
           {txn.categories?.name ? ` · ${txn.categories.name}` : ""}
         </Muted>
         <Big>{formatMoney(txn.total_amount, cur)}</Big>
-        <Muted>
-          {payerName} paid{txn.merchants?.address ? ` · ${txn.merchants.address}` : ""}
-        </Muted>
+        <Muted>{payerName} paid</Muted>
+        {txn.description && places.length > 0 && <Muted>{txn.description}</Muted>}
       </View>
+
+      {places.length > 1 || places.some((p) => p.address) ? (
+        <>
+          <SectionTitle>{places.length > 1 ? "Places" : "Place"}</SectionTitle>
+          <View>
+            {places.map((p, i) => (
+              <ListRow key={`${p.name}-${i}`} title={p.name} subtitle={p.address ?? undefined} last={i === places.length - 1} />
+            ))}
+          </View>
+        </>
+      ) : null}
 
       {items.length > 0 && (
         <>
@@ -85,7 +96,9 @@ export default function ExpenseDetailScreen() {
               <ListRow
                 key={it.item_id}
                 title={it.name}
-                subtitle={`${it.quantity !== 1 ? `${it.quantity} × ${formatMoney(it.unit_price, cur)} · ` : ""}${it.item_splits.map((s) => names.get(s.user_id) ?? "?").join(", ")}`}
+                subtitle={`${it.quantity !== 1 ? `${it.quantity} × ${formatMoney(it.unit_price, cur)} · ` : ""}${
+                  it.discount_amount > 0 ? `${it.quantity === 1 ? `${formatMoney(it.unit_price, cur)} ` : ""}− ${formatMoney(it.discount_amount, cur)} off · ` : ""
+                }${it.item_splits.map((s) => names.get(s.user_id) ?? "?").join(", ")}`}
                 right={formatMoney(it.line_total, cur)}
                 last={i === items.length - 1}
               />

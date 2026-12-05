@@ -3,12 +3,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { useCurrency, useUserId } from "@/features/auth/AuthProvider";
 import { splittable, useFriends } from "@/features/balances/queries";
+import { placesLabel, placesPayload } from "@/features/expenses/places";
 import { previewShares, type ExpenseItemInput, type SharePreview } from "@/features/expenses/queries";
 import { centsToAmount, formatMoney, parseCents } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
 import { Button, Chip, ChipRow, ErrorText, ListRow, Muted, Screen, SectionTitle, Segmented } from "@/ui/components";
 import { colors, radius } from "@/ui/theme";
-import { draftTotals, emptyDraft, parseQty, useDraft, type DraftItem } from "./draft";
+import { draftTotals, emptyDraft, itemDiscountCents, parseQty, useDraft, type DraftItem } from "./draft";
 import { Steps } from "./ReviewScreen";
 
 function sharedWith(item: DraftItem, me: string, people: string[]): string[] {
@@ -32,6 +33,7 @@ export default function ShareScreen() {
         name: i.name.trim(),
         quantity: parseQty(i.qty) ?? 1,
         unit_price: centsToAmount(parseCents(i.price, { allowNegative: true }) ?? 0),
+        discount: centsToAmount(itemDiscountCents(i) ?? 0),
         ...(i.confidence !== null ? { ocr_confidence: i.confidence } : {}),
         shared_with: sharedWith(i, me, draft.people),
       })),
@@ -81,7 +83,7 @@ export default function ShareScreen() {
       p_occurred_on: draft.date,
       p_paid_by: payer,
       p_account_id: payer === me ? (draft.accountId ?? undefined) : undefined,
-      p_merchant: draft.merchantName.trim() ? { name: draft.merchantName.trim(), address: draft.merchantAddress.trim() || null } : undefined,
+      p_merchant: placesPayload(draft.places),
       p_category_id: draft.categoryId ?? undefined,
       p_subtotal: centsToAmount(t.itemsCents),
       p_tax: centsToAmount(t.taxCents),
@@ -102,7 +104,7 @@ export default function ShareScreen() {
 
   return (
     <Screen
-      title={`Split ${draft.merchantName || "receipt"}`}
+      title={`Split ${placesLabel(draft.places) || "receipt"}`}
       back
       footer={<Button title={`Save expense · ${formatMoney(centsToAmount(t.totalCents), currency)}`} onPress={save} busy={busy} disabled={!canSave} />}
     >
@@ -123,7 +125,11 @@ export default function ShareScreen() {
             <View key={item.key} style={{ paddingVertical: 12, gap: 8, borderBottomWidth: idx < draft.items.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                 <Text style={{ fontSize: 15, fontWeight: "600", color: colors.text, flex: 1 }} numberOfLines={1}>
-                  {item.name} <Text style={{ fontSize: 12, fontWeight: "500", color: colors.muted }}>· qty {item.qty} · {item.price}</Text>
+                  {item.name}{" "}
+                  <Text style={{ fontSize: 12, fontWeight: "500", color: colors.muted }}>
+                    · qty {item.qty} · {item.price}
+                    {item.discount.trim() && parseCents(item.discount) ? ` · −${item.discount}` : ""}
+                  </Text>
                 </Text>
               </View>
               {draft.people.length > 0 && (
