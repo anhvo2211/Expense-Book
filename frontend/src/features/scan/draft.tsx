@@ -22,7 +22,8 @@ export interface DraftItem {
 }
 
 export interface ExpenseDraft {
-  attachmentId: number | null;
+  attachmentId: number | null; // the uploaded receipt photo; create_expense links it to the expense
+  photoUri: string | null; // the same photo on this device, to show while reviewing
   places: PlaceDraft[]; // where the money was spent; the first one comes from the scan
   date: string;
   tax: string;
@@ -63,6 +64,7 @@ export function newKey(): string {
 export function emptyDraft(date = todayIso()): ExpenseDraft {
   return {
     attachmentId: null,
+    photoUri: null,
     places: [newPlace()],
     date,
     tax: "0.00",
@@ -78,11 +80,13 @@ export function emptyDraft(date = todayIso()): ExpenseDraft {
   };
 }
 
-export function draftFromScan(attachmentId: number, r: ReceiptDraft): ExpenseDraft {
+/** `fallbackDate` is used when the receipt shows no date (the calendar day the scan started from). */
+export function draftFromScan(attachmentId: number, photoUri: string, r: ReceiptDraft, fallbackDate = todayIso()): ExpenseDraft {
   const low = (c: number) => c < LOW_CONFIDENCE;
   return {
-    ...emptyDraft(r.occurred_on.value ?? todayIso()),
+    ...emptyDraft(r.occurred_on.value ?? fallbackDate),
     attachmentId,
+    photoUri,
     places: [newPlace(r.merchant_name.value ?? "", r.merchant_address.value ?? "")],
     tax: centsToInput(r.tax_cents.value ?? 0),
     tip: centsToInput(r.tip_cents.value ?? 0),

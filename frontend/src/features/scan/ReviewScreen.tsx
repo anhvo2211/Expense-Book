@@ -9,6 +9,7 @@ import { formatCents } from "@/lib/money";
 import { Button, Card, Chip, ChipRow, ErrorText, Field, LinkText, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors, radius } from "@/ui/theme";
 import { blankItem, draftTotals, itemLineCents, LOW_CONFIDENCE, useDraft } from "./draft";
+import { ReceiptPhoto } from "./ReceiptPhoto";
 
 function Steps({ at }: { at: 1 | 2 }) {
   return (
@@ -72,6 +73,7 @@ export default function ReviewScreen() {
       }
     >
       <Steps at={1} />
+      <ReceiptPhoto />
       <PlacesEditor
         places={draft.places}
         onChange={(places) => setDraft((d) => ({ ...d, places, lowConfidence: { ...d.lowConfidence, merchant: false } }))}

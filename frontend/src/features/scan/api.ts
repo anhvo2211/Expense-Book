@@ -2,6 +2,7 @@ import * as Crypto from "expo-crypto";
 import { File } from "expo-file-system";
 import { SaveFormat, ImageManipulator } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
+import { Platform } from "react-native";
 import { supabase } from "@/lib/supabase";
 import type { ReceiptDraft } from "./draft";
 
@@ -26,7 +27,7 @@ export async function pickPhoto(source: PhotoSource): Promise<string | null> {
 
 async function shrink(uri: string): Promise<string> {
   const context = ImageManipulator.manipulate(uri);
-  context.resize({ width: MAX_WIDTH, height: null });
+  context.resize({ width: MAX_WIDTH }); // height omitted (not null): keeps the aspect ratio on native and web
   const rendered = await context.renderAsync();
   const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });
   return saved.uri;
@@ -38,7 +39,8 @@ async function shrink(uri: string): Promise<string> {
  */
 export async function uploadReceipt(userId: string, localUri: string): Promise<number> {
   const jpegUri = await shrink(localUri);
-  const bytes = await new File(jpegUri).arrayBuffer();
+  // expo-file-system has no web implementation; there the URI is a blob: or data: URL.
+  const bytes = Platform.OS === "web" ? await (await fetch(jpegUri)).arrayBuffer() : await new File(jpegUri).arrayBuffer();
   const path = `${userId}/${Crypto.randomUUID()}.jpg`;
 
   const { error: uploadError } = await supabase.storage.from("receipts").upload(path, bytes, { contentType: "image/jpeg" });

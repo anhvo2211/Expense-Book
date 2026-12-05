@@ -56,7 +56,7 @@ export function DaySheet({
             title="+ Add expense"
             onPress={() => {
               onClose();
-              router.push({ pathname: "/expense/new", params: { date: date ?? undefined } });
+              router.push({ pathname: "/scan", params: { date: date ?? undefined } });
             }}
           />
         </View>

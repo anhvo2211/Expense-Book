@@ -1,12 +1,10 @@
-import { router } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 import { useAuth, useCurrency } from "@/features/auth/AuthProvider";
-import { useFriends } from "@/features/balances/queries";
-import { formatLongDate, monthName, todayIso } from "@/lib/dates";
+import { formatLongDate, todayIso } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { supabase } from "@/lib/supabase";
 import { unwrap, useAsync } from "@/lib/useAsync";
-import { Avatar, Big, Button, Card, Empty, ErrorText, LinkText, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
+import { Avatar, Big, Card, ErrorText, Muted, Screen } from "@/ui/components";
 import { colors } from "@/ui/theme";
 
 export default function HomeScreen() {
@@ -16,17 +14,10 @@ export default function HomeScreen() {
   const today = todayIso();
 
   const summary = useAsync(async () => unwrap(await supabase.rpc("get_home_summary", { p_today: today }).single()), [today]);
-  const friends = useFriends();
-
-  const reload = () => {
-    summary.reload();
-    friends.reload();
-  };
   const s = summary.data;
-  const owing = (friends.data ?? []).filter((f) => (f.balance ?? 0) !== 0).slice(0, 4);
 
   return (
-    <Screen refreshing={summary.loading} onRefresh={reload}>
+    <Screen refreshing={summary.loading} onRefresh={summary.reload}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <View>
           <Muted>{formatLongDate(today)}</Muted>
@@ -53,44 +44,6 @@ export default function HomeScreen() {
           </View>
         </View>
       </Card>
-
-      <View style={{ flexDirection: "row", gap: 12 }}>
-        <Card style={{ flex: 1 }}>
-          <Muted>Owed to you</Muted>
-          <Text style={{ fontSize: 18, fontWeight: "700", color: colors.success }}>{money(s?.owed_to_me)}</Text>
-        </Card>
-        <Card style={{ flex: 1 }}>
-          <Muted>You owe friends</Muted>
-          <Text style={{ fontSize: 18, fontWeight: "700", color: colors.text }}>{money(s?.i_owe)}</Text>
-        </Card>
-      </View>
-
-      <Card>
-        <Muted>Spent in {monthName(new Date())}</Muted>
-        <Text style={{ fontSize: 22, fontWeight: "700", color: colors.text }}>{money(s?.month_spending)}</Text>
-        <Muted>Your share of expenses. Transfers and card payments are not spending.</Muted>
-      </Card>
-
-      <Button title="Scan receipt" variant="secondary" onPress={() => router.push("/scan")} />
-
-      <SectionTitle right={<LinkText onPress={() => router.push("/balances")}>See all</LinkText>}>Friends</SectionTitle>
-      <View>
-        {friends.data?.length === 0 && <Empty>No friends yet. Add them on the Owe/Owed tab.</Empty>}
-        {!!friends.data?.length && owing.length === 0 && <Empty>Nobody owes anybody.</Empty>}
-        {owing.map((f, i) => {
-          const bal = f.balance ?? 0;
-          return (
-            <ListRow
-              key={f.user_id}
-              left={<Avatar name={f.display_name ?? "?"} />}
-              title={bal > 0 ? `${f.display_name} owes you` : `You owe ${f.display_name}`}
-              right={money(Math.abs(bal))}
-              onPress={() => router.push(`/person/${f.user_id}`)}
-              last={i === owing.length - 1}
-            />
-          );
-        })}
-      </View>
     </Screen>
   );
 }

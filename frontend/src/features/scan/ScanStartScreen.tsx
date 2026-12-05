@@ -13,24 +13,25 @@ export default function ScanStartScreen() {
   const { setDraft } = useDraft();
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [failedAttachment, setFailedAttachment] = useState<number | null>(null);
+  const [failed, setFailed] = useState<{ attachmentId: number; uri: string } | null>(null); // uploaded, but OCR failed
 
   async function scan(source: PhotoSource) {
     setError(null);
-    setFailedAttachment(null);
+    setFailed(null);
     let attachmentId: number | null = null;
+    let uri: string | null = null;
     try {
-      const uri = await pickPhoto(source);
+      uri = await pickPhoto(source);
       if (!uri) return;
       setStep("Uploading photo…");
       attachmentId = await uploadReceipt(userId, uri);
       setStep("Reading the receipt…");
       const result = await scanReceipt(attachmentId);
-      setDraft(draftFromScan(attachmentId, result));
+      setDraft(draftFromScan(attachmentId, uri, result, date ?? undefined));
       router.push("/scan/review");
     } catch (e) {
       setError(errorMessage(e));
-      setFailedAttachment(attachmentId);
+      if (attachmentId !== null && uri) setFailed({ attachmentId, uri });
     } finally {
       setStep(null);
     }
@@ -38,7 +39,8 @@ export default function ScanStartScreen() {
 
   function manual(keepPhoto: boolean) {
     const d = emptyDraft(date ?? undefined);
-    d.attachmentId = keepPhoto ? failedAttachment : null;
+    d.attachmentId = keepPhoto && failed ? failed.attachmentId : null;
+    d.photoUri = keepPhoto && failed ? failed.uri : null;
     d.items = [blankItem()];
     setDraft(d);
     router.push("/scan/review");
@@ -56,7 +58,7 @@ export default function ScanStartScreen() {
       <Button title="Choose from photos" variant="secondary" onPress={() => scan("library")} disabled={step !== null} />
       {step && <Muted style={{ textAlign: "center" }}>{step}</Muted>}
       <ErrorText>{error}</ErrorText>
-      {failedAttachment !== null && <Button title="Enter items by hand (keep the photo)" variant="secondary" onPress={() => manual(true)} />}
+      {failed !== null && <Button title="Enter items by hand (keep the photo)" variant="secondary" onPress={() => manual(true)} />}
       <Button title="Enter items by hand" variant="secondary" onPress={() => manual(false)} disabled={step !== null} />
     </Screen>
   );
