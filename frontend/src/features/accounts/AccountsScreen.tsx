@@ -6,7 +6,7 @@ import { todayIso } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { unwrap, useAsync } from "@/lib/useAsync";
 import { errorMessage, supabase } from "@/lib/supabase";
-import { Button, Card, ErrorText, LinkText, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
+import { Card, ErrorText, LinkText, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors } from "@/ui/theme";
 import { accountMeta, useAccounts, type AccountBalance } from "./queries";
 
@@ -84,7 +84,6 @@ export default function AccountsScreen() {
           <Text style={{ fontSize: 20, fontWeight: "700", color: colors.text }}>{formatMoney(totals.data?.total_liabilities, currency)}</Text>
         </Card>
       </View>
-      <Button title="Transfer between accounts" variant="secondary" onPress={() => router.push("/transfer")} />
       <ErrorText>{error ?? accounts.error}</ErrorText>
       {section("Assets", list.filter((a) => a.nature === "asset"))}
       {section("Liabilities", list.filter((a) => a.nature === "liability"))}
