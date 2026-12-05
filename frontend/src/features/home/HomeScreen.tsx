@@ -71,19 +71,11 @@ export default function HomeScreen() {
         <Muted>Your share of expenses. Transfers and card payments are not spending.</Muted>
       </Card>
 
-      <View style={{ flexDirection: "row", gap: 12 }}>
-        <Button title="+ Add expense" onPress={() => router.push("/expense/new")} style={{ flex: 1 }} />
-        <Button title="Scan receipt" variant="secondary" onPress={() => router.push("/scan")} style={{ flex: 1 }} />
-      </View>
+      <Button title="Scan receipt" variant="secondary" onPress={() => router.push("/scan")} />
 
       <SectionTitle right={<LinkText onPress={() => router.push("/balances")}>See all</LinkText>}>Friends</SectionTitle>
       <View>
-        {friends.data?.length === 0 && (
-          <Card>
-            <Muted>Add friends to split bills and keep track of who owes whom.</Muted>
-            <Button title="+ Add a friend" onPress={() => router.push("/friends")} />
-          </Card>
-        )}
+        {friends.data?.length === 0 && <Empty>No friends yet. Add them on the Owe/Owed tab.</Empty>}
         {!!friends.data?.length && owing.length === 0 && <Empty>Nobody owes anybody.</Empty>}
         {owing.map((f, i) => {
           const bal = f.balance ?? 0;

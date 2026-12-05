@@ -6,7 +6,7 @@ import { todayIso } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
 import { unwrap, useAsync } from "@/lib/useAsync";
-import { Avatar, Button, Card, Empty, ErrorText, LinkText, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
+import { Avatar, Button, Card, Empty, ErrorText, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors } from "@/ui/theme";
 import { balanceLine, useFriends } from "./queries";
 
@@ -34,10 +34,7 @@ export default function BalancesScreen() {
       refreshing={friends.loading}
       onRefresh={() => (friends.reload(), summary.reload())}
     >
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ fontSize: 22, fontWeight: "700", color: colors.text }}>Owe / Owed</Text>
-        <LinkText onPress={() => router.push("/friends")}>+ Friends</LinkText>
-      </View>
+      <Text style={{ fontSize: 22, fontWeight: "700", color: colors.text }}>Owe / Owed</Text>
       <View style={{ flexDirection: "row", gap: 12 }}>
         <Card style={{ flex: 1 }}>
           <Muted>Owed to you</Muted>
@@ -82,6 +79,7 @@ export default function BalancesScreen() {
           />
         ))}
       </View>
+      <Button title="+ Add friend" variant="secondary" onPress={() => router.push("/friends")} />
       {outgoing.length > 0 && <Muted>Waiting for {outgoing.map((f) => f.display_name).join(", ")} to accept.</Muted>}
     </Screen>
   );

@@ -1,13 +1,14 @@
-import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useCurrency } from "@/features/auth/AuthProvider";
-import { addMonths, formatLongDate, monthTitle, toIsoDate, todayIso } from "@/lib/dates";
+import { addMonths, formatLongDate, monthName, monthTitle, toIsoDate } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { supabase } from "@/lib/supabase";
 import { unwrap, useAsync } from "@/lib/useAsync";
-import { Avatar, Button, Card, Empty, ErrorText, ListRow, Muted, Screen } from "@/ui/components";
+import { Card, Empty, ErrorText, Field, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors, radius } from "@/ui/theme";
+import { DaySheet } from "./DaySheet";
+import { TransactionRow, matchesSearch, useMonthTransactions, type MyTransaction } from "./transactions";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SHADES = [colors.white, "#E8F2FF", "#C7DDF8", "#8DBBF0", "#4A8BDF"];
@@ -15,7 +16,8 @@ const SHADES = [colors.white, "#E8F2FF", "#C7DDF8", "#8DBBF0", "#4A8BDF"];
 export default function CalendarScreen() {
   const currency = useCurrency();
   const [month, setMonth] = useState(() => addMonths(new Date(), 0));
-  const [selected, setSelected] = useState(todayIso());
+  const [selected, setSelected] = useState<string | null>(null); // the day whose sheet is open
+  const [search, setSearch] = useState("");
   const monthIso = toIsoDate(month);
 
   const days = useAsync(async () => unwrap(await supabase.rpc("get_calendar_month", { p_month: monthIso })), [monthIso]);
@@ -23,17 +25,25 @@ export default function CalendarScreen() {
     async () => unwrap(await supabase.rpc("get_month_total", { p_month: monthIso })),
     [monthIso],
   );
-  const dayExpenses = useAsync(
-    async () =>
-      unwrap(
-        await supabase
-          .from("v_my_expenses")
-          .select("transaction_id, description, place_names, category_name, my_share, total_amount, paid_by_name, i_paid, people_count, currency")
-          .eq("occurred_on", selected)
-          .order("transaction_id"),
-      ),
-    [selected],
-  );
+  const monthTx = useMonthTransactions(month);
+  const allTx = useMemo(() => monthTx.data ?? [], [monthTx.data]);
+  const dayTx = useMemo(() => allTx.filter((t) => t.occurred_on === selected), [allTx, selected]);
+  // Search results, grouped by day (newest first, as loaded).
+  const groups = useMemo(() => {
+    const out: { day: string; items: MyTransaction[] }[] = [];
+    for (const t of allTx.filter((x) => matchesSearch(x, search))) {
+      const day = t.occurred_on ?? "";
+      if (out.at(-1)?.day !== day) out.push({ day, items: [] });
+      out.at(-1)!.items.push(t);
+    }
+    return out;
+  }, [allTx, search]);
+
+  function openDay(d: Date) {
+    // A greyed-out day of the next or previous month moves the calendar there.
+    if (d.getMonth() !== month.getMonth() || d.getFullYear() !== month.getFullYear()) setMonth(new Date(d.getFullYear(), d.getMonth(), 1));
+    setSelected(toIsoDate(d));
+  }
 
   const byDay = useMemo(() => new Map((days.data ?? []).map((d) => [d.occurred_on, d.my_spending])), [days.data]);
   const max = Math.max(0, ...byDay.values());
@@ -56,7 +66,7 @@ export default function CalendarScreen() {
   }
 
   return (
-    <Screen refreshing={days.loading} onRefresh={() => (days.reload(), dayExpenses.reload(), month_total.reload())}>
+    <Screen refreshing={days.loading} onRefresh={() => (days.reload(), monthTx.reload(), month_total.reload())}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <Pressable onPress={() => setMonth((m) => addMonths(m, -1))} hitSlop={12} accessibilityLabel="Previous month">
           <Text style={{ fontSize: 28, color: colors.text }}>‹</Text>
@@ -70,7 +80,7 @@ export default function CalendarScreen() {
         <Muted>My spending this month</Muted>
         <Text style={{ fontSize: 24, fontWeight: "700", color: colors.text }}>{formatMoney(month_total.data, currency)}</Text>
       </Card>
-      <ErrorText>{days.error ?? month_total.error}</ErrorText>
+      <ErrorText>{days.error ?? month_total.error ?? monthTx.error}</ErrorText>
 
       <View>
         <View style={{ flexDirection: "row" }}>
@@ -89,7 +99,7 @@ export default function CalendarScreen() {
             return (
               <Pressable
                 key={iso}
-                onPress={() => setSelected(iso)}
+                onPress={() => openDay(d)}
                 accessibilityLabel={`${iso}${amount ? `, spent ${formatMoney(amount, currency)}` : ""}`}
                 style={{ width: `${100 / 7}%`, aspectRatio: 0.9, padding: 2 }}
               >
@@ -125,32 +135,35 @@ export default function CalendarScreen() {
         </View>
       </View>
 
-      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Text style={{ fontSize: 16, fontWeight: "700", color: colors.text }}>{formatLongDate(selected)}</Text>
-        <Text style={{ fontSize: 16, fontWeight: "700", color: colors.text }}>{formatMoney(byDay.get(selected) ?? 0, currency)}</Text>
-      </View>
-      <View>
-        {dayExpenses.data?.length === 0 && <Empty>No spending on this day.</Empty>}
-        {(dayExpenses.data ?? []).map((e, i, all) => {
-          const name = e.place_names ?? e.description ?? e.category_name ?? "Expense";
-          const meta = [e.category_name, e.i_paid ? "you paid" : `${e.paid_by_name} paid`, (e.people_count ?? 1) > 1 ? `${e.people_count} people` : null]
-            .filter(Boolean)
-            .join(" · ");
-          return (
-            <ListRow
-              key={e.transaction_id}
-              left={<Avatar name={name} />}
-              title={name}
-              subtitle={meta}
-              right={formatMoney(e.my_share, e.currency ?? currency)}
-              rightSub={(e.people_count ?? 1) > 1 ? `of ${formatMoney(e.total_amount, e.currency ?? currency)}` : undefined}
-              onPress={() => router.push(`/expense/${e.transaction_id}`)}
-              last={i === all.length - 1}
-            />
-          );
-        })}
-      </View>
-      <Button title="+ Add expense on this day" variant="secondary" onPress={() => router.push({ pathname: "/expense/new", params: { date: selected } })} />
+      <SectionTitle>Transactions in {monthName(month)}</SectionTitle>
+      <Field
+        label="Search"
+        value={search}
+        onChangeText={setSearch}
+        placeholder="Restaurant, account, category, amount…"
+        autoCapitalize="none"
+        autoCorrect={false}
+        clearButtonMode="while-editing"
+      />
+      {!monthTx.loading && allTx.length === 0 && <Empty>No transactions this month. Tap a day to add an expense.</Empty>}
+      {allTx.length > 0 && groups.length === 0 && <Empty>Nothing matches “{search.trim()}”.</Empty>}
+      {groups.map((g) => (
+        <View key={g.day}>
+          <Text style={{ fontSize: 13, fontWeight: "700", color: colors.muted, marginBottom: 2 }}>{formatLongDate(g.day)}</Text>
+          {g.items.map((t, i) => (
+            <TransactionRow key={t.transaction_id} t={t} currency={currency} last={i === g.items.length - 1} />
+          ))}
+        </View>
+      ))}
+
+      <DaySheet
+        date={selected}
+        spending={selected ? (byDay.get(selected) ?? 0) : 0}
+        transactions={dayTx}
+        loading={monthTx.loading}
+        currency={currency}
+        onClose={() => setSelected(null)}
+      />
     </Screen>
   );
 }

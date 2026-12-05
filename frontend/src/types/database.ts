@@ -118,6 +118,12 @@ isOneToOne: false
       referencedRelation: "v_my_expenses"
       referencedColumns: ["transaction_id"]
     },{
+      foreignKeyName: "attachments_transaction_id_fkey"
+      columns: ["transaction_id"]
+isOneToOne: false
+      referencedRelation: "v_my_transactions"
+      referencedColumns: ["transaction_id"]
+    },{
       foreignKeyName: "attachments_uploaded_by_fkey"
       columns: ["uploaded_by"]
 isOneToOne: false
@@ -192,6 +198,12 @@ isOneToOne: false
       columns: ["transaction_id"]
 isOneToOne: false
       referencedRelation: "v_my_expenses"
+      referencedColumns: ["transaction_id"]
+    },{
+      foreignKeyName: "expense_splits_transaction_id_fkey"
+      columns: ["transaction_id"]
+isOneToOne: false
+      referencedRelation: "v_my_transactions"
       referencedColumns: ["transaction_id"]
     },{
       foreignKeyName: "expense_splits_user_id_fkey"
@@ -407,6 +419,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "v_my_expenses"
       referencedColumns: ["transaction_id"]
+    },{
+      foreignKeyName: "ledger_entries_transaction_id_fkey"
+      columns: ["transaction_id"]
+isOneToOne: false
+      referencedRelation: "v_my_transactions"
+      referencedColumns: ["transaction_id"]
     }
                   ]
                 },"merchants": {
@@ -515,6 +533,12 @@ isOneToOne: true
 isOneToOne: true
       referencedRelation: "v_my_expenses"
       referencedColumns: ["transaction_id"]
+    },{
+      foreignKeyName: "settlements_transaction_id_fkey"
+      columns: ["transaction_id"]
+isOneToOne: true
+      referencedRelation: "v_my_transactions"
+      referencedColumns: ["transaction_id"]
     }
                   ]
                 },"transaction_items": {
@@ -547,6 +571,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "v_my_expenses"
       referencedColumns: ["transaction_id"]
+    },{
+      foreignKeyName: "transaction_items_transaction_id_fkey"
+      columns: ["transaction_id"]
+isOneToOne: false
+      referencedRelation: "v_my_transactions"
+      referencedColumns: ["transaction_id"]
     }
                   ]
                 },"transaction_places": {
@@ -578,6 +608,12 @@ isOneToOne: false
       columns: ["transaction_id"]
 isOneToOne: false
       referencedRelation: "v_my_expenses"
+      referencedColumns: ["transaction_id"]
+    },{
+      foreignKeyName: "transaction_places_transaction_id_fkey"
+      columns: ["transaction_id"]
+isOneToOne: false
+      referencedRelation: "v_my_transactions"
       referencedColumns: ["transaction_id"]
     }
                   ]
@@ -725,6 +761,32 @@ isOneToOne: false
                   ComputedFields: never
                   Relationships: [
                     
+                  ]
+                },"v_my_transactions": {
+                  Row: {
+                    "account_names": string | null,"category_name": string | null,"currency": string,"description": string | null,"i_paid": boolean | null,"my_amount": number | null,"occurred_on": string,"paid_by": string,"paid_by_name": string,"people_count": number | null,"place_names": string | null,"total_amount": number,"transaction_id": number,"txn_type": Database["public"]['Enums']["txn_type"]
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    {
+      foreignKeyName: "transactions_paid_by_fkey"
+      columns: ["paid_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["user_id"]
+    },{
+      foreignKeyName: "transactions_paid_by_fkey"
+      columns: ["paid_by"]
+isOneToOne: false
+      referencedRelation: "v_my_balances"
+      referencedColumns: ["other_user"]
+    },{
+      foreignKeyName: "transactions_paid_by_fkey"
+      columns: ["paid_by"]
+isOneToOne: false
+      referencedRelation: "v_my_friends"
+      referencedColumns: ["user_id"]
+    }
                   ]
                 },"v_pairwise_balances": {
                   Row: {

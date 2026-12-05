@@ -81,7 +81,7 @@ flowchart TD
 | Home | Sees net worth (assets minus liabilities), this month's spending, and what friends owe or are owed. With no friends, guests or requests yet, an "Add a friend" button. Accounts are not listed here | Net worth query (section 8) |
 | Accounts (own tab) | Lists asset and liability accounts with balances; starts transfers; adds, renames or archives accounts; creates custom types, each marked asset or liability | `create_wallet`, `create_account_type`, `archive_account` (only at zero balance) |
 | Add expense | Amount, one or more places, category, wallet, date (prefilled when started from a calendar day), optional scan and split | `create_expense` RPC: 1 transaction, items, item splits, expense splits, ledger entries, all in one database transaction |
-| Calendar | Month grid shaded by daily total; tap a day, then an expense | Read-only: calendar query (section 8) |
+| Calendar | Month grid shaded by daily total. Tapping a day opens a bottom sheet with "+ Add expense" (date prefilled) and every transaction of that day. Below the grid, the whole month's transactions, grouped by day, with a search over place, description, category, account, payer, type and amount (search only filters rows; amounts come from SQL) | Read-only: calendar query (section 8) and `v_my_transactions` |
 | Transfer | Pick from and to account (own accounts), amount, note. Paying a credit card bill or repaying an Owe account is a transfer | `create_transfer` RPC: 1 transaction + 2 ledger entries (-X, +X); not counted as spending |
 | Owe / Owed | List of people with net amounts; tap a person; Settle up | Reads `v_my_friends` / `v_my_balances`; `settle_up` RPC records a settlement in either direction (section 7) |
 | Insights (later) | Category breakdown and trends | Reads the `analytics` schema through a `security definer` RPC that only returns the caller's rows |
@@ -491,7 +491,7 @@ create policy "owners read their entries" on public.ledger_entries
 | `add_guest(name)`, `merge_guest(guest, friend)` | profiles, friendships; merge rewrites splits, payers, settlements | Guests are visible only to their owner and to people on shared expenses. Merge refuses if guest and friend share an expense |
 | `create_group(name, members)` | groups, group_members | Members must be friends or guests |
 
-Read-only helpers (`security invoker`): `get_home_summary(today)`, `get_calendar_month(month)`, `get_month_total(month)` and `preview_expense_shares(total, items, split_with)`, plus the views `v_account_balances`, `v_pairwise_balances`, `v_my_balances`, `v_my_expenses` and `v_my_friends`. Home totals count only accounts in the user's home currency, because there is no FX conversion.
+Read-only helpers (`security invoker`): `get_home_summary(today)`, `get_calendar_month(month)`, `get_month_total(month)` and `preview_expense_shares(total, items, split_with)`, plus the views `v_account_balances`, `v_pairwise_balances`, `v_my_balances`, `v_my_expenses`, `v_my_transactions` and `v_my_friends`. `v_my_transactions` lists every transaction the caller is part of, of any type, with `my_amount` (an expense: the caller's share; a transfer: the amount moved; anything else: the net change to the caller's accounts) and `account_names` (the caller's accounts it touched; a transfer reads "From → To"). Home totals count only accounts in the user's home currency, because there is no FX conversion.
 
 `create_expense` signature:
 
