@@ -1,11 +1,9 @@
 import { router } from "expo-router";
-import { useEffect } from "react";
 import { Pressable, Text, TextInput, View, type StyleProp, type TextStyle } from "react-native";
 import { useCurrency } from "@/features/auth/AuthProvider";
-import { useAccounts } from "@/features/accounts/queries";
 import { PlacesEditor } from "@/features/expenses/places";
 import { useCategories } from "@/features/expenses/queries";
-import { formatCents, formatMoney } from "@/lib/money";
+import { formatCents } from "@/lib/money";
 import { Button, Card, Chip, ChipRow, ErrorText, Field, LinkText, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors, radius } from "@/ui/theme";
 import { blankItem, draftTotals, itemLineCents, LOW_CONFIDENCE, useDraft } from "./draft";
@@ -41,15 +39,8 @@ const lowCell: StyleProp<TextStyle> = { backgroundColor: colors.warningBg, borde
 export default function ReviewScreen() {
   const currency = useCurrency();
   const { draft, setDraft, updateItem } = useDraft();
-  const accounts = useAccounts();
   const categories = useCategories();
   const t = draftTotals(draft);
-
-  // Default the wallet to the default account once accounts load.
-  const defaultAccount = accounts.data?.find((a) => a.is_default)?.account_id ?? null;
-  useEffect(() => {
-    if (draft.accountId === null && defaultAccount !== null) setDraft((d) => ({ ...d, accountId: defaultAccount }));
-  }, [defaultAccount, draft.accountId, setDraft]);
 
   const anyLow =
     draft.items.some((i) => i.confidence !== null && i.confidence < LOW_CONFIDENCE) || Object.values(draft.lowConfidence).some(Boolean);
@@ -194,19 +185,7 @@ export default function ReviewScreen() {
           <Chip key={c.category_id} label={c.label} on={c.category_id === draft.categoryId} onPress={() => set({ categoryId: c.category_id })} />
         ))}
       </ChipRow>
-
-      <SectionTitle>Wallet (if you paid)</SectionTitle>
-      <ChipRow>
-        {(accounts.data ?? []).map((a) => (
-          <Chip
-            key={a.account_id}
-            label={`${a.name ?? ""} · ${formatMoney(a.display_amount, a.currency ?? currency)}`}
-            on={a.account_id === draft.accountId}
-            onPress={() => set({ accountId: a.account_id })}
-          />
-        ))}
-      </ChipRow>
-      <ErrorText>{accounts.error ?? categories.error}</ErrorText>
+      <ErrorText>{categories.error}</ErrorText>
     </Screen>
   );
 }

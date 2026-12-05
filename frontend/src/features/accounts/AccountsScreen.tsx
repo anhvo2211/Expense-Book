@@ -8,6 +8,7 @@ import { unwrap, useAsync } from "@/lib/useAsync";
 import { errorMessage, supabase } from "@/lib/supabase";
 import { Card, ErrorText, LinkText, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors } from "@/ui/theme";
+import { BudgetsSection } from "./BudgetsSection";
 import { accountMeta, useAccounts, type AccountBalance } from "./queries";
 
 export default function AccountsScreen() {
@@ -88,6 +89,7 @@ export default function AccountsScreen() {
       {section("Assets", list.filter((a) => a.nature === "asset"))}
       {section("Liabilities", list.filter((a) => a.nature === "liability"))}
       <Muted>Tap an account to make it your default wallet or archive it. An account can be archived once its balance is $0.00.</Muted>
+      <BudgetsSection />
     </Screen>
   );
 }

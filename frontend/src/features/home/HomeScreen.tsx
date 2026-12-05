@@ -8,6 +8,7 @@ import { unwrap, useAsync } from "@/lib/useAsync";
 import { Avatar, Big, Card, ErrorText, Muted, Screen } from "@/ui/components";
 import { colors } from "@/ui/theme";
 import { AccountMenu } from "./AccountMenu";
+import { Dashboard } from "./Dashboard";
 
 export default function HomeScreen() {
   const { profile } = useAuth();
@@ -18,9 +19,10 @@ export default function HomeScreen() {
   const summary = useAsync(async () => unwrap(await supabase.rpc("get_home_summary", { p_today: today }).single()), [today]);
   const s = summary.data;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0); // pull to refresh reloads the dashboard too
 
   return (
-    <Screen refreshing={summary.loading} onRefresh={summary.reload}>
+    <Screen refreshing={summary.loading} onRefresh={() => (summary.reload(), setReloadKey((k) => k + 1))}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <View>
           <Muted>{formatLongDate(today)}</Muted>
@@ -47,6 +49,7 @@ export default function HomeScreen() {
           </View>
         </View>
       </Card>
+      <Dashboard today={today} reloadKey={reloadKey} />
       <AccountMenu open={menuOpen} onClose={() => setMenuOpen(false)} />
     </Screen>
   );

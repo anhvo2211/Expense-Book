@@ -2,6 +2,8 @@ import { router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { useCurrency, useUserId } from "@/features/auth/AuthProvider";
+import { AccountPicker } from "@/features/accounts/AccountPicker";
+import { useAccounts } from "@/features/accounts/queries";
 import { splittable, useFriends } from "@/features/balances/queries";
 import { placesLabel, placesPayload } from "@/features/expenses/places";
 import { previewShares, type ExpenseItemInput, type SharePreview } from "@/features/expenses/queries";
@@ -37,6 +39,9 @@ export default function ShareScreen() {
   const currency = useCurrency();
   const { draft, setDraft, updateItem } = useDraft();
   const friends = useFriends();
+  const accounts = useAccounts();
+  // The wallet is only asked for when the user paid; until they pick one it is their default wallet.
+  const accountId = draft.accountId ?? accounts.data?.find((a) => a.is_default)?.account_id ?? null;
   const candidates = splittable(friends.data);
   const nameOf = (id: string) => (id === ME || id === me ? "You" : (candidates.find((c) => c.user_id === id)?.display_name ?? "Someone"));
   const [addingTo, setAddingTo] = useState<string | null>(null); // item key whose friend list is open
@@ -92,7 +97,7 @@ export default function ShareScreen() {
     const { data, error } = await supabase.rpc("create_expense", {
       p_occurred_on: draft.date,
       p_paid_by: payer,
-      p_account_id: payer === me ? (draft.accountId ?? undefined) : undefined,
+      p_account_id: payer === me ? (accountId ?? undefined) : undefined,
       p_merchant: placesPayload(draft.places),
       p_category_id: draft.categoryId ?? undefined,
       p_subtotal: centsToAmount(t.itemsCents),
@@ -112,7 +117,7 @@ export default function ShareScreen() {
   const payerName = nameOf(payer);
   // The database only accepts an expense the user paid for or shares in.
   const meOnAnItem = draft.items.some((i) => i.people.includes(ME));
-  const canSave = t.balanced && allSplit && (payer === me ? draft.accountId !== null : meOnAnItem);
+  const canSave = t.balanced && allSplit && (payer === me ? accountId !== null : meOnAnItem);
 
   return (
     <Screen
@@ -201,7 +206,17 @@ export default function ShareScreen() {
           <Chip key={id} label={`A friend: ${nameOf(id)}`} on={payer === id} onPress={() => setDraft((d) => ({ ...d, payer: id }))} />
         ))}
       </ChipRow>
-      {payer === me && draft.accountId === null && <Muted>Pick the wallet you paid from on the Review step.</Muted>}
+      {payer === me && (
+        <>
+          <SectionTitle>Paid from</SectionTitle>
+          <AccountPicker
+            accounts={accounts.data ?? []}
+            selected={accountId}
+            onSelect={(id) => setDraft((d) => ({ ...d, accountId: id }))}
+            currency={currency}
+          />
+        </>
+      )}
       {payer !== me && !meOnAnItem && <Muted>You are not on any item, so this can only be saved if you paid.</Muted>}
 
       <SectionTitle>Shares</SectionTitle>
@@ -218,7 +233,7 @@ export default function ShareScreen() {
         })}
       </View>
       <Muted>Tax and tip are shared in proportion to each person’s items. Shares are rounded so they add up exactly to the total.</Muted>
-      <ErrorText>{error ?? previewError ?? friends.error}</ErrorText>
+      <ErrorText>{error ?? previewError ?? friends.error ?? accounts.error}</ErrorText>
     </Screen>
   );
 }

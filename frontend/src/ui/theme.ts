@@ -22,3 +22,11 @@ export const colors = {
 
 export const radius = { sm: 9, md: 12, lg: 16, pill: 999 } as const;
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28 } as const;
+
+/**
+ * Categorical chart colors, in fixed order (validated: lightness band, chroma,
+ * colorblind separation; dataviz palette). Assigned by entity, never cycled:
+ * anything past the 8th slot uses SERIES_OTHER.
+ */
+export const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"] as const;
+export const SERIES_OTHER = "#A9B6C6";

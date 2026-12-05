@@ -143,6 +143,44 @@ isOneToOne: false
       referencedColumns: ["user_id"]
     }
                   ]
+                },"budgets": {
+                  Row: {
+                    "amount": number,"budget_id": number,"category_id": number | null,"created_at": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount": number,"budget_id"?: never,"category_id"?: number | null,"created_at"?: string,"updated_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "amount"?: number,"budget_id"?: never,"category_id"?: number | null,"created_at"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "budgets_category_id_fkey"
+      columns: ["category_id"]
+isOneToOne: false
+      referencedRelation: "categories"
+      referencedColumns: ["category_id"]
+    },{
+      foreignKeyName: "budgets_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["user_id"]
+    },{
+      foreignKeyName: "budgets_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "v_my_balances"
+      referencedColumns: ["other_user"]
+    },{
+      foreignKeyName: "budgets_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "v_my_friends"
+      referencedColumns: ["user_id"]
+    }
+                  ]
                 },"categories": {
                   Row: {
                     "category_id": number,"icon": string | null,"kind": Database["public"]['Enums']["category_kind"],"name": string,"user_id": string
@@ -840,12 +878,25 @@ isOneToOne: false
 "create_wallets":
 { Args: { "p_occurred_on"?: string,"p_wallets": Json }; Returns: (number)[]
                            },
+"delete_budget":
+{ Args: { "p_budget_id": number }; Returns: undefined
+                           },
 "delete_expense":
 { Args: { "p_transaction_id": number }; Returns: undefined
+                           },
+"get_budget_progress":
+{ Args: { "p_month": string }; Returns: {
+              "budget": number,"budget_id": number,"category_id": number,"name": string,"pct_used": number,"remaining": number,"spent": number
+            }[]
                            },
 "get_calendar_month":
 { Args: { "p_month": string }; Returns: {
               "my_income": number,"my_spending": number,"occurred_on": string
+            }[]
+                           },
+"get_category_breakdown":
+{ Args: { "p_month": string }; Returns: {
+              "amount": number,"category_id": number,"name": string,"pct": number
             }[]
                            },
 "get_expenses_with":
@@ -877,6 +928,11 @@ isOneToOne: false
               "i_owe": number,"month_spending": number,"net_worth": number,"owed_to_me": number,"total_assets": number,"total_liabilities": number
             }[]
                            },
+"get_month_stats":
+{ Args: { "p_month": string,"p_today"?: string }; Returns: {
+              "avg_per_day": number,"biggest_amount": number,"biggest_place": string,"change_pct": number,"earned": number,"expense_count": number,"last_month_spent": number,"net": number,"spent": number,"top_place": string,"top_place_amount": number
+            }[]
+                           },
 "get_month_total":
 { Args: { "p_month": string }; Returns: number
                            },
@@ -896,6 +952,9 @@ isOneToOne: false
                            },
 "send_friend_request":
 { Args: { "p_email": string }; Returns: string
+                           },
+"set_budget":
+{ Args: { "p_amount": number,"p_category_id"?: number }; Returns: number
                            },
 "set_default_account":
 { Args: { "p_account_id": number }; Returns: undefined
