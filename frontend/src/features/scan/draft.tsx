@@ -8,7 +8,11 @@ import { newPlace, type PlaceDraft } from "@/features/expenses/places";
 /** Cells below this OCR confidence are highlighted (design.md section 4). */
 export const LOW_CONFIDENCE = 90;
 
-export type ShareMode = "all" | "some" | "none";
+/** How one item is split between the people on it (transaction_items.split_by). */
+export type SplitBy = "equal" | "quantity" | "amount";
+
+/** Stands for the signed-in user in DraftItem.people (their id is not known when a draft is made). */
+export const ME = "me";
 
 export interface DraftItem {
   key: string;
@@ -17,8 +21,9 @@ export interface DraftItem {
   price: string; // unit price, as printed
   discount: string; // amount off this line, "" or "0.00" for none
   confidence: number | null; // null for manual rows
-  mode: ShareMode;
-  some: string[]; // user ids when mode = "some"
+  people: string[]; // who shares this item: ME and/or friend ids; starts as just ME (not shared)
+  splitBy: SplitBy;
+  shares: Record<string, string>; // per person, as typed: units (quantity) or money (amount)
 }
 
 export interface ExpenseDraft {
@@ -34,12 +39,11 @@ export interface ExpenseDraft {
   items: DraftItem[];
   lowConfidence: { merchant: boolean; date: boolean; tax: boolean; tip: boolean; total: boolean };
   warnings: string[];
-  people: string[]; // the friends picked to split with (the user is always included)
   payer: string | null; // null = me
 }
 
 export function blankItem(): DraftItem {
-  return { key: newKey(), name: "", qty: "1", price: "", discount: "", confidence: null, mode: "all", some: [] };
+  return { key: newKey(), name: "", qty: "1", price: "", discount: "", confidence: null, people: [ME], splitBy: "equal", shares: {} };
 }
 
 /** Shape returned by the scan-receipt Edge Function (backend/supabase/functions/scan-receipt/parse.ts). */
@@ -75,7 +79,6 @@ export function emptyDraft(date = todayIso()): ExpenseDraft {
     items: [],
     lowConfidence: { merchant: false, date: false, tax: false, tip: false, total: false },
     warnings: [],
-    people: [],
     payer: null,
   };
 }
@@ -98,8 +101,9 @@ export function draftFromScan(attachmentId: number, photoUri: string, r: Receipt
       price: centsToInput(i.unit_price_cents),
       discount: i.discount_cents ? centsToInput(i.discount_cents) : "",
       confidence: i.confidence,
-      mode: "all",
-      some: [],
+      people: [ME],
+      splitBy: "equal",
+      shares: {},
     })),
     lowConfidence: {
       merchant: low(r.merchant_name.confidence),
@@ -140,6 +144,52 @@ export function itemLineCents(i: DraftItem): number | null {
   if (q === null || p === null || d === null) return null;
   const gross = lineCents(q, p);
   return d > Math.max(gross, 0) ? null : gross - d;
+}
+
+/** Quantity as thousandths, so quantities add up exactly (quantity has at most 3 decimals). */
+function qtyMilli(s: string): number | null {
+  const q = parseQty(s);
+  return q === null ? null : Math.round(q * 1000);
+}
+
+export interface SplitCheck {
+  ok: boolean;
+  message: string; // what is wrong, or a summary when ok
+}
+
+/**
+ * Whether an item's split is complete: quantities add up to its quantity, or
+ * amounts (in cents) to its line total. The database checks the same rules.
+ */
+export function checkSplit(i: DraftItem, nameOf: (id: string) => string, formatCents: (c: number) => string): SplitCheck {
+  if (i.people.length === 0) return { ok: false, message: "Add at least one person" };
+  const names = i.people.map(nameOf).join(", ");
+  if (i.people.length === 1) return { ok: true, message: `${nameOf(i.people[0])} only` };
+  if (i.splitBy === "equal") return { ok: true, message: `Shared equally by ${names}` };
+
+  if (i.splitBy === "quantity") {
+    const want = qtyMilli(i.qty);
+    const got = i.people.map((p) => qtyMilli(i.shares[p] ?? ""));
+    if (want === null) return { ok: false, message: "Fix the item's quantity on the Review step" };
+    if (got.some((g) => g === null)) return { ok: false, message: "Enter a quantity for each person" };
+    const sum = got.reduce<number>((a, g) => a + (g ?? 0), 0);
+    if (sum !== want) return { ok: false, message: `Quantities add up to ${sum / 1000}, but the item has ${want / 1000}` };
+    return { ok: true, message: `Split by quantity` };
+  }
+
+  const want = itemLineCents(i);
+  const got = i.people.map((p) => {
+    const c = parseCents(i.shares[p] ?? "");
+    return c !== null && c > 0 ? c : null;
+  });
+  if (want === null) return { ok: false, message: "Fix the item's price on the Review step" };
+  if (got.some((g) => g === null)) return { ok: false, message: "Enter an amount for each person" };
+  const sum = got.reduce<number>((a, g) => a + (g ?? 0), 0);
+  if (sum !== want) {
+    const diff = want - sum;
+    return { ok: false, message: diff > 0 ? `${formatCents(diff)} of the item is not assigned yet` : `Amounts are ${formatCents(-diff)} more than the item` };
+  }
+  return { ok: true, message: "Split by amount" };
 }
 
 export function draftTotals(d: ExpenseDraft): DraftTotals {

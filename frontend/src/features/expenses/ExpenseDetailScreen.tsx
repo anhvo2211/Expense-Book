@@ -29,7 +29,7 @@ export default function ExpenseDetailScreen() {
     );
     const [splits, items, attachments] = await Promise.all([
       supabase.from("expense_splits").select("user_id, share_amount, profiles(display_name)").eq("transaction_id", txnId).order("share_amount", { ascending: false }),
-      supabase.from("transaction_items").select("item_id, name, quantity, unit_price, discount_amount, line_total, ocr_confidence, item_splits(user_id)").eq("transaction_id", txnId).order("position"),
+      supabase.from("transaction_items").select("item_id, name, quantity, unit_price, discount_amount, line_total, ocr_confidence, split_by, item_splits(user_id, share)").eq("transaction_id", txnId).order("position"),
       supabase.from("attachments").select("attachment_id, storage_path").eq("transaction_id", txnId),
     ]);
     const photos = await Promise.all(unwrap(attachments).map((a) => receiptUrl(a.storage_path)));
@@ -98,7 +98,13 @@ export default function ExpenseDetailScreen() {
                 title={it.name}
                 subtitle={`${it.quantity !== 1 ? `${it.quantity} × ${formatMoney(it.unit_price, cur)} · ` : ""}${
                   it.discount_amount > 0 ? `${it.quantity === 1 ? `${formatMoney(it.unit_price, cur)} ` : ""}− ${formatMoney(it.discount_amount, cur)} off · ` : ""
-                }${it.item_splits.map((s) => names.get(s.user_id) ?? "?").join(", ")}`}
+                }${it.item_splits
+                  .map((s) => {
+                    const who = names.get(s.user_id) ?? "?";
+                    if (s.share === null) return who;
+                    return it.split_by === "quantity" ? `${who} ×${s.share}` : `${who} ${formatMoney(s.share, cur)}`;
+                  })
+                  .join(", ")}`}
                 right={formatMoney(it.line_total, cur)}
                 last={i === items.length - 1}
               />

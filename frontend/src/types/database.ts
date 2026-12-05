@@ -347,14 +347,14 @@ isOneToOne: false
                   ]
                 },"item_splits": {
                   Row: {
-                    "item_id": number,"user_id": string
+                    "item_id": number,"share": number | null,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "item_id": number,"user_id": string
+                    "item_id": number,"share"?: number | null,"user_id": string
                   }
                   Update: {
-                    "item_id"?: number,"user_id"?: string
+                    "item_id"?: number,"share"?: number | null,"user_id"?: string
                   }
                   Relationships: [
                     {
@@ -543,14 +543,14 @@ isOneToOne: true
                   ]
                 },"transaction_items": {
                   Row: {
-                    "category_id": number | null,"discount_amount": number,"item_id": number,"line_total": number | null,"name": string,"ocr_confidence": number | null,"position": number,"quantity": number,"source": Database["public"]['Enums']["item_source"],"transaction_id": number,"unit_price": number
+                    "category_id": number | null,"discount_amount": number,"item_id": number,"line_total": number | null,"name": string,"ocr_confidence": number | null,"position": number,"quantity": number,"source": Database["public"]['Enums']["item_source"],"split_by": Database["public"]['Enums']["item_split_method"],"transaction_id": number,"unit_price": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "category_id"?: number | null,"discount_amount"?: number,"item_id"?: never,"line_total"?: never,"name": string,"ocr_confidence"?: number | null,"position"?: number,"quantity"?: number,"source"?: Database["public"]['Enums']["item_source"],"transaction_id": number,"unit_price": number
+                    "category_id"?: number | null,"discount_amount"?: number,"item_id"?: never,"line_total"?: never,"name": string,"ocr_confidence"?: number | null,"position"?: number,"quantity"?: number,"source"?: Database["public"]['Enums']["item_source"],"split_by"?: Database["public"]['Enums']["item_split_method"],"transaction_id": number,"unit_price": number
                   }
                   Update: {
-                    "category_id"?: number | null,"discount_amount"?: number,"item_id"?: never,"line_total"?: never,"name"?: string,"ocr_confidence"?: number | null,"position"?: number,"quantity"?: number,"source"?: Database["public"]['Enums']["item_source"],"transaction_id"?: number,"unit_price"?: number
+                    "category_id"?: number | null,"discount_amount"?: number,"item_id"?: never,"line_total"?: never,"name"?: string,"ocr_confidence"?: number | null,"position"?: number,"quantity"?: number,"source"?: Database["public"]['Enums']["item_source"],"split_by"?: Database["public"]['Enums']["item_split_method"],"transaction_id"?: number,"unit_price"?: number
                   }
                   Relationships: [
                     {
@@ -867,7 +867,7 @@ isOneToOne: false
                            }
           }
           Enums: {
-            "account_nature": "asset"|"liability","attachment_kind": "receipt"|"item","friendship_status": "pending"|"accepted"|"blocked","item_source": "manual"|"ocr","ocr_status": "none"|"pending"|"done"|"failed","split_method": "equal"|"exact"|"percent"|"by_item","txn_type": "expense"|"income"|"transfer"|"settlement"|"opening"
+            "account_nature": "asset"|"liability","attachment_kind": "receipt"|"item","friendship_status": "pending"|"accepted"|"blocked","item_source": "manual"|"ocr","item_split_method": "equal"|"quantity"|"amount","ocr_status": "none"|"pending"|"done"|"failed","split_method": "equal"|"exact"|"percent"|"by_item","txn_type": "expense"|"income"|"transfer"|"settlement"|"opening"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -987,7 +987,7 @@ export const Constants = {
           }
         },"public": {
           Enums: {
-            "account_nature": ["asset", "liability"],"attachment_kind": ["receipt", "item"],"friendship_status": ["pending", "accepted", "blocked"],"item_source": ["manual", "ocr"],"ocr_status": ["none", "pending", "done", "failed"],"split_method": ["equal", "exact", "percent", "by_item"],"txn_type": ["expense", "income", "transfer", "settlement", "opening"]
+            "account_nature": ["asset", "liability"],"attachment_kind": ["receipt", "item"],"friendship_status": ["pending", "accepted", "blocked"],"item_source": ["manual", "ocr"],"item_split_method": ["equal", "quantity", "amount"],"ocr_status": ["none", "pending", "done", "failed"],"split_method": ["equal", "exact", "percent", "by_item"],"txn_type": ["expense", "income", "transfer", "settlement", "opening"]
           }
         }
 } as const

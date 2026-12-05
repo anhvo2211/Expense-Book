@@ -1,21 +1,35 @@
 import { router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Text, TextInput, View } from "react-native";
 import { useCurrency, useUserId } from "@/features/auth/AuthProvider";
 import { splittable, useFriends } from "@/features/balances/queries";
 import { placesLabel, placesPayload } from "@/features/expenses/places";
 import { previewShares, type ExpenseItemInput, type SharePreview } from "@/features/expenses/queries";
-import { centsToAmount, formatMoney, parseCents } from "@/lib/money";
+import { centsToAmount, formatCents, formatMoney, parseCents } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
-import { Button, Chip, ChipRow, ErrorText, ListRow, Muted, Screen, SectionTitle, Segmented } from "@/ui/components";
+import { Button, Chip, ChipRow, ErrorText, ListRow, Muted, Screen, SectionTitle, Segmented, styles as ui } from "@/ui/components";
 import { colors, radius } from "@/ui/theme";
-import { draftTotals, emptyDraft, itemDiscountCents, parseQty, useDraft, type DraftItem } from "./draft";
+import { checkSplit, draftTotals, emptyDraft, itemDiscountCents, itemLineCents, ME, parseQty, useDraft, type DraftItem, type SplitBy } from "./draft";
 import { Steps } from "./ReviewScreen";
 
-function sharedWith(item: DraftItem, me: string, people: string[]): string[] {
-  if (item.mode === "none") return [me];
-  if (item.mode === "all") return [me, ...people];
-  return item.some.filter((u) => u === me || people.includes(u));
+/** The item as create_expense / preview_expense_shares take it. */
+function toInput(i: DraftItem, me: string): ExpenseItemInput {
+  const id = (p: string) => (p === ME ? me : p);
+  const weighted = i.people.length > 1 && i.splitBy !== "equal";
+  return {
+    name: i.name.trim(),
+    quantity: parseQty(i.qty) ?? 1,
+    unit_price: centsToAmount(parseCents(i.price, { allowNegative: true }) ?? 0),
+    discount: centsToAmount(itemDiscountCents(i) ?? 0),
+    ...(i.confidence !== null ? { ocr_confidence: i.confidence } : {}),
+    split_by: weighted ? i.splitBy : "equal",
+    shared_with: weighted
+      ? i.people.map((p) => ({
+          user_id: id(p),
+          share: i.splitBy === "quantity" ? (parseQty(i.shares[p] ?? "") ?? 0) : centsToAmount(parseCents(i.shares[p] ?? "") ?? 0),
+        }))
+      : i.people.map(id),
+  };
 }
 
 export default function ShareScreen() {
@@ -24,28 +38,21 @@ export default function ShareScreen() {
   const { draft, setDraft, updateItem } = useDraft();
   const friends = useFriends();
   const candidates = splittable(friends.data);
-  const nameOf = (id: string) => (id === me ? "You" : (candidates.find((c) => c.user_id === id)?.display_name ?? "Someone"));
+  const nameOf = (id: string) => (id === ME || id === me ? "You" : (candidates.find((c) => c.user_id === id)?.display_name ?? "Someone"));
+  const [addingTo, setAddingTo] = useState<string | null>(null); // item key whose friend list is open
 
   const t = draftTotals(draft);
-  const items: ExpenseItemInput[] = useMemo(
-    () =>
-      draft.items.map((i) => ({
-        name: i.name.trim(),
-        quantity: parseQty(i.qty) ?? 1,
-        unit_price: centsToAmount(parseCents(i.price, { allowNegative: true }) ?? 0),
-        discount: centsToAmount(itemDiscountCents(i) ?? 0),
-        ...(i.confidence !== null ? { ocr_confidence: i.confidence } : {}),
-        shared_with: sharedWith(i, me, draft.people),
-      })),
-    [draft.items, draft.people, me],
-  );
-  const everyItemHasPeople = items.every((i) => i.shared_with.length > 0);
-  const payer = draft.payer ?? me;
+  const checks = draft.items.map((i) => checkSplit(i, nameOf, (c) => formatCents(c, currency)));
+  const allSplit = checks.every((c) => c.ok);
+  const items: ExpenseItemInput[] = useMemo(() => draft.items.map((i) => toInput(i, me)), [draft.items, me]);
+  // Everyone on any item (besides the user) can be the payer.
+  const people = useMemo(() => [...new Set(draft.items.flatMap((i) => i.people))].filter((p) => p !== ME), [draft.items]);
+  const payer = draft.payer && people.includes(draft.payer) ? draft.payer : me;
 
   // Each preview remembers the input it was computed for, so a stale one is never shown.
   const [previewState, setPreviewState] = useState<{ key: string; shares: SharePreview[] } | null>(null);
   const previewKey = JSON.stringify([t.totalCents, items]);
-  const canPreview = t.balanced && everyItemHasPeople;
+  const canPreview = t.balanced && allSplit;
   const preview = canPreview && previewState?.key === previewKey ? previewState.shares : null;
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,11 +76,14 @@ export default function ShareScreen() {
     };
   }, [items, t.totalCents, canPreview, previewKey]);
 
-  function togglePerson(id: string) {
-    setDraft((d) => {
-      const people = d.people.includes(id) ? d.people.filter((p) => p !== id) : [...d.people, id];
-      return { ...d, people, payer: d.payer && !people.includes(d.payer) ? null : d.payer };
-    });
+  function addPerson(item: DraftItem, id: string) {
+    updateItem(item.key, { people: [...item.people, id] });
+    setAddingTo(null);
+  }
+  function removePerson(item: DraftItem, id: string) {
+    const shares = { ...item.shares };
+    delete shares[id];
+    updateItem(item.key, { people: item.people.filter((p) => p !== id), shares });
   }
 
   async function save() {
@@ -100,7 +110,9 @@ export default function ShareScreen() {
   }
 
   const payerName = nameOf(payer);
-  const canSave = t.balanced && everyItemHasPeople && (payer !== me || draft.accountId !== null);
+  // The database only accepts an expense the user paid for or shares in.
+  const meOnAnItem = draft.items.some((i) => i.people.includes(ME));
+  const canSave = t.balanced && allSplit && (payer === me ? draft.accountId !== null : meOnAnItem);
 
   return (
     <Screen
@@ -109,21 +121,17 @@ export default function ShareScreen() {
       footer={<Button title={`Save expense · ${formatMoney(centsToAmount(t.totalCents), currency)}`} onPress={save} busy={busy} disabled={!canSave} />}
     >
       <Steps at={2} />
-      <SectionTitle>Split this bill with</SectionTitle>
-      <ChipRow>
-        <Chip label="You" on />
-        {candidates.map((c) => (
-          <Chip key={c.user_id} label={c.is_guest ? `${c.display_name} (guest)` : c.display_name} on={draft.people.includes(c.user_id)} onPress={() => togglePerson(c.user_id)} />
-        ))}
-      </ChipRow>
-      {candidates.length === 0 && <Muted>Add friends or guests from the Owe/Owed tab to split with them.</Muted>}
+      <Muted>Every item is yours unless you add friends to it. With more than one person, split it equally, by quantity or by amount.</Muted>
 
       <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: 12 }}>
         {draft.items.map((item, idx) => {
-          const sw = items[idx]?.shared_with ?? [];
+          const check = checks[idx];
+          const lineCents = itemLineCents(item);
+          const addable = candidates.filter((c) => !item.people.includes(c.user_id));
+          const weighted = item.people.length > 1 && item.splitBy !== "equal";
           return (
             <View key={item.key} style={{ paddingVertical: 12, gap: 8, borderBottomWidth: idx < draft.items.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
                 <Text style={{ fontSize: 15, fontWeight: "600", color: colors.text, flex: 1 }} numberOfLines={1}>
                   {item.name}{" "}
                   <Text style={{ fontSize: 12, fontWeight: "500", color: colors.muted }}>
@@ -131,34 +139,56 @@ export default function ShareScreen() {
                     {item.discount.trim() && parseCents(item.discount) ? ` · −${item.discount}` : ""}
                   </Text>
                 </Text>
+                <Text style={{ fontSize: 15, fontWeight: "600", color: colors.text }}>{lineCents === null ? "—" : formatCents(lineCents, currency)}</Text>
               </View>
-              {draft.people.length > 0 && (
-                <Segmented
-                  small
-                  options={[
-                    { value: "all", label: "All" },
-                    { value: "some", label: "Some" },
-                    { value: "none", label: "Just me" },
-                  ]}
-                  value={item.mode}
-                  onChange={(mode) => updateItem(item.key, { mode, some: mode === "some" && item.some.length === 0 ? [me] : item.some })}
-                />
-              )}
-              {item.mode === "some" && (
+
+              <ChipRow>
+                {item.people.map((p) => (
+                  <Chip key={p} label={`${nameOf(p)}  ×`} on onPress={() => removePerson(item, p)} />
+                ))}
+                {!item.people.includes(ME) && <Chip label="+ You" onPress={() => addPerson(item, ME)} />}
+                <Chip label={addingTo === item.key ? "Close" : "+ Add friend"} onPress={() => setAddingTo(addingTo === item.key ? null : item.key)} />
+              </ChipRow>
+              {addingTo === item.key && (
                 <ChipRow>
-                  {[me, ...draft.people].map((id) => (
-                    <Chip
-                      key={id}
-                      label={nameOf(id)}
-                      on={item.some.includes(id)}
-                      onPress={() => updateItem(item.key, { some: item.some.includes(id) ? item.some.filter((u) => u !== id) : [...item.some, id] })}
-                    />
+                  {addable.map((c) => (
+                    <Chip key={c.user_id} label={c.is_guest ? `${c.display_name} (guest)` : c.display_name} onPress={() => addPerson(item, c.user_id)} />
                   ))}
+                  {addable.length === 0 && (
+                    <Muted>{candidates.length === 0 ? "No friends yet. Add them on the Owe/Owed tab." : "Everyone is already on this item."}</Muted>
+                  )}
                 </ChipRow>
               )}
-              <Text style={{ fontSize: 12, color: sw.length ? colors.muted : colors.warning }}>
-                {sw.length === 0 ? "Pick at least one person" : sw.length === 1 ? `${nameOf(sw[0])} only` : `Shared by ${sw.map(nameOf).join(", ")}`}
-              </Text>
+
+              {item.people.length > 1 && (
+                <Segmented<SplitBy>
+                  small
+                  options={[
+                    { value: "equal", label: "Equally" },
+                    { value: "quantity", label: "By quantity" },
+                    { value: "amount", label: "By amount" },
+                  ]}
+                  value={item.splitBy}
+                  onChange={(splitBy) => updateItem(item.key, { splitBy, shares: {} })}
+                />
+              )}
+              {weighted &&
+                item.people.map((p) => (
+                  <View key={p} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Text style={{ flex: 1, color: colors.text }}>{nameOf(p)}</Text>
+                    <TextInput
+                      value={item.shares[p] ?? ""}
+                      onChangeText={(v) => updateItem(item.key, { shares: { ...item.shares, [p]: v } })}
+                      placeholder={item.splitBy === "quantity" ? "Qty" : "0.00"}
+                      placeholderTextColor={colors.subtle}
+                      keyboardType="decimal-pad"
+                      accessibilityLabel={`${item.splitBy === "quantity" ? "Quantity" : "Amount"} for ${nameOf(p)} on ${item.name}`}
+                      style={[ui.input, { width: 96, textAlign: "right" }]}
+                    />
+                  </View>
+                ))}
+
+              <Text style={{ fontSize: 12, color: check.ok ? colors.muted : colors.warning }}>{check.message}</Text>
             </View>
           );
         })}
@@ -167,13 +197,15 @@ export default function ShareScreen() {
       <SectionTitle>Who paid?</SectionTitle>
       <ChipRow>
         <Chip label="Me" on={payer === me} onPress={() => setDraft((d) => ({ ...d, payer: null }))} />
-        {draft.people.map((id) => (
+        {people.map((id) => (
           <Chip key={id} label={`A friend: ${nameOf(id)}`} on={payer === id} onPress={() => setDraft((d) => ({ ...d, payer: id }))} />
         ))}
       </ChipRow>
       {payer === me && draft.accountId === null && <Muted>Pick the wallet you paid from on the Review step.</Muted>}
+      {payer !== me && !meOnAnItem && <Muted>You are not on any item, so this can only be saved if you paid.</Muted>}
 
       <SectionTitle>Shares</SectionTitle>
+      {!allSplit && <Muted>Finish splitting every item to see each person’s share.</Muted>}
       <View>
         {(preview ?? []).map((s, i, all) => {
           const name = nameOf(s.user_id);

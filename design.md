@@ -91,14 +91,14 @@ flowchart TD
 ```mermaid
 flowchart LR
   A[Scan receipt] --> B[OCR fills table<br/>store, date, items, tax, total] --> C[Review table<br/>fix low-confidence cells] --> D[Pick people]
-  D --> E[Assign each item<br/>All / Some / None] --> F[Who paid?<br/>Me / A friend] --> G[Shares computed] --> H[Save]
+  D --> E[Each item: yours by default<br/>add friends, split equally /<br/>by quantity / by amount] --> F[Who paid?<br/>Me / A friend] --> G[Shares computed] --> H[Save]
 ```
 
 1. **Scan.** The app uploads the photo to `receipts/{user_id}/{uuid}.jpg` and inserts an `attachments` row (`transaction_id` is NULL until Save, `ocr_status = 'pending'`). The Review screen shows the photo; when items are entered by hand, it offers to take or choose one, uploaded the same way. Save (`create_expense` with `p_attachment_id`) links the photo to the expense, whose detail screen shows it through a signed URL.
 2. **OCR.** The app shrinks the photo to 1280 px wide (JPEG 0.6, under OCR.space's 1 MB free-tier limit), uploads it, and calls the `scan-receipt` Edge Function with the `attachment_id`. The function downloads the image, calls OCR.space, saves the full response to `attachments.ocr_raw`, and returns a draft: merchant name and address, date, subtotal, tax, tip, total and line items, each with a confidence score (section 9).
 3. **Review.** The draft is shown as an editable table (name, quantity, price each, discount). The scanned store becomes the first place; the user can add more. Cells below 90% confidence are highlighted (`LOW_CONFIDENCE` in `frontend/src/features/scan/draft.tsx`). Next is blocked until items + tax + tip = total (checked in integer cents).
-4. **Pick people.** Friends or a group; the user is always included.
-5. **Assign.** Each row gets **All** (everyone picked), **Some** (choose people) or **None** (only the user). An item is split equally among the people on it.
+4. **Share items.** Every item starts as the user's alone (not shared). "+ Add friend" on an item adds friends or guests to it (and any person can be removed again).
+5. **Split each shared item** (`transaction_items.split_by`): **Equally** among the people on it; **By quantity**, where each person enters how many units they had and the units must add up to the item's quantity (3 beers: Alice 2, Bob 1); or **By amount**, where each person enters how much of the item is theirs and the amounts must add up to its line total after discount. What each person entered is stored in `item_splits.share` (NULL for equal). The app shows what is still missing (checked in integer cents and thousandths of a unit) and blocks Save until every item adds up; the database checks the same rules in `private.item_parts`.
 6. **Who paid.** **Me**: the others owe the user. **A friend**: pick which friend; everyone else, including the user, owes them. This sets `transactions.paid_by`.
 7. **Shares.** Each person's share = their items + tax and tip in proportion to their items. The shares are rounded to the cent by largest remainder so they sum exactly to the total. The screen shows them from `preview_expense_shares`, which uses the same SQL as `create_expense`, so the app never does the share arithmetic.
 8. **Save.** One `create_expense` call writes everything atomically.
@@ -107,10 +107,10 @@ Worked example: Alice shares a Trader Joe's receipt with Bob and Carol.
 
 | Item | Amount ($) | Shared with |
 | --- | --- | --- |
-| Milk | 4.00 | All |
-| Bananas (5) | 2.00 | All |
-| Shampoo | 9.00 | None (Alice only) |
-| Chips | 5.00 | Some: Alice, Bob |
+| Milk | 4.00 | Alice, Bob, Carol, equally |
+| Bananas (5) | 2.00 | Alice, Bob, Carol, equally |
+| Shampoo | 9.00 | Alice only (not shared) |
+| Chips | 5.00 | Alice, Bob, equally |
 | Subtotal / Tax / Total | 20.00 / 1.60 / 21.60 | |
 
 | Person | Items ($) | Tax ($) | Share ($) | Result if Alice paid |
@@ -322,6 +322,7 @@ create table public.transaction_places (
 create table public.item_splits (            -- input: who shares each item
   item_id bigint not null references public.transaction_items(item_id) on delete cascade,
   user_id uuid   not null references public.profiles(user_id),
+  share   numeric(12,3) check (share is null or share > 0),  -- units (quantity) or money (amount); NULL when equal
   primary key (item_id, user_id)
 );
 
@@ -344,7 +345,7 @@ create table public.settlements (
 );
 ```
 
-Sixteen tables. `transaction_places` replaced `transactions.merchant_id` so a place is stored once per expense however many there are. An item discount lives on its item (not as a separate negative line) so whoever shares the item shares its discount. The migrations add a few columns not shown here: `updated_at` on `profiles`, `accounts` and `transactions` (for incremental extraction), `transaction_items.position`, `attachments.ocr_error`, and `categories.icon`. `account_types` is a table rather than an enum because users add their own types. `item_splits` has no ratio column because the ratio (1 / number of people on the item) can be derived, so storing it would duplicate data.
+Sixteen tables. `transaction_places` replaced `transactions.merchant_id` so a place is stored once per expense however many there are. An item discount lives on its item (not as a separate negative line) so whoever shares the item shares its discount. The migrations add a few columns not shown here: `updated_at` on `profiles`, `accounts` and `transactions` (for incremental extraction), `transaction_items.position`, `attachments.ocr_error`, and `categories.icon`. `account_types` is a table rather than an enum because users add their own types. `transaction_items.split_by` (`equal`, `quantity`, `amount`) says how an item is split; `item_splits.share` keeps only what the person entered, not a computed ratio, because each person's part (equal: line / n; quantity: line × units / quantity; amount: the amount) can be derived from it.
 
 ### 5.3 Invariants enforced in the database
 
@@ -506,7 +507,7 @@ create function public.create_expense(
   p_tax           numeric default 0,
   p_tip           numeric default 0,
   p_total         numeric default null,  -- required; validated inside
-  p_items         jsonb   default '[]',  -- [{"name", "quantity", "unit_price", "discount", "ocr_confidence", "category_id", "shared_with": [uuid, ...]}]
+  p_items         jsonb   default '[]',  -- [{"name", "quantity", "unit_price", "discount", "ocr_confidence", "category_id", "split_by", "shared_with": [uuid, ...] or [{"user_id", "share"}, ...]}]
   p_split_with    uuid[]  default null,  -- used only when p_items is empty: equal split of the total
   p_attachment_id bigint  default null,
   p_description   text    default null
@@ -519,7 +520,7 @@ revoke execute on function public.create_expense from public, anon;
 grant  execute on function public.create_expense to authenticated;
 ```
 
-Share calculation inside `create_expense`: equal split per item, tax and tip in proportion, largest-remainder rounding.
+Share calculation inside `create_expense`: each person's part of each item from `private.item_parts` (equal, by quantity or by amount), tax and tip in proportion, largest-remainder rounding. The sketch below shows the equal case.
 
 ```sql
 with item_share as (

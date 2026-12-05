@@ -25,7 +25,8 @@ export interface ExpenseItemInput {
   unit_price: number;
   discount?: number; // amount off this item
   ocr_confidence?: number;
-  shared_with: string[];
+  split_by?: "equal" | "quantity" | "amount"; // how the item is split; equal when left out
+  shared_with: (string | { user_id: string; share: number })[]; // user ids (equal) or each person's units / amount
 }
 
 /** Each person's share, computed by the database with the same rounding create_expense uses. */
