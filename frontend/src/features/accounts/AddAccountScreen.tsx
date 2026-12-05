@@ -4,26 +4,27 @@ import { todayIso } from "@/lib/dates";
 import { centsToAmount, parseCents } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
 import { Button, ErrorText, Field, Muted, Screen, SectionTitle } from "@/ui/components";
-import { CategoryPicker, categoryPayload, describeCategory, type Category } from "./CategoryPicker";
+import { CategoryPicker, categoryPayload, describeCategory, type Category, type NewCategory } from "./CategoryPicker";
 import { useAccountTypes } from "./queries";
 
 export default function AddAccountScreen() {
   const types = useAccountTypes();
   const [category, setCategory] = useState<Category | null>(null);
+  const [added, setAdded] = useState<NewCategory[]>([]);
   const [name, setName] = useState("");
   const [opening, setOpening] = useState("");
   const [limit, setLimit] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const info = category ? describeCategory(category, types.data ?? []) : null;
+  const info = describeCategory(category, types.data ?? [], added);
   const isLiability = info?.nature === "liability";
   // A blank name falls back to the category's name ("Cash").
   const finalName = name.trim() || info?.label || "";
   const openingCents = opening.trim() === "" ? 0 : parseCents(opening);
   const limitCents = limit.trim() === "" ? null : parseCents(limit);
   const valid =
-    !!category && !!info?.complete && !!finalName && openingCents !== null && (limit.trim() === "" || (limitCents !== null && limitCents > 0));
+    !!category && !!info && !!finalName && openingCents !== null && (limit.trim() === "" || (limitCents !== null && limitCents > 0));
 
   async function save() {
     if (!category || openingCents === null) return;
@@ -34,7 +35,7 @@ export default function AddAccountScreen() {
       p_wallets: [
         {
           name: finalName,
-          ...categoryPayload(category),
+          ...categoryPayload(category, added),
           opening_balance: centsToAmount(openingCents),
           credit_limit: isLiability && limitCents ? centsToAmount(limitCents) : null,
         },
@@ -49,7 +50,7 @@ export default function AddAccountScreen() {
   return (
     <Screen title="Add account" back footer={<Button title="Save account" onPress={save} busy={busy} disabled={!valid} />}>
       <SectionTitle>Category</SectionTitle>
-      <CategoryPicker types={types.data ?? []} value={category} onChange={setCategory} />
+      <CategoryPicker types={types.data ?? []} added={added} value={category} onChange={setCategory} onAdd={(c) => setAdded((cs) => [...cs, c])} />
       <Field
         label="Account name"
         value={name}
