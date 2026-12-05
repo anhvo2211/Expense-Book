@@ -1,7 +1,6 @@
 import { router } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 import { useAuth, useCurrency } from "@/features/auth/AuthProvider";
-import { accountMeta, useAccounts } from "@/features/accounts/queries";
 import { useFriends } from "@/features/balances/queries";
 import { formatLongDate, monthName, todayIso } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
@@ -17,12 +16,10 @@ export default function HomeScreen() {
   const today = todayIso();
 
   const summary = useAsync(async () => unwrap(await supabase.rpc("get_home_summary", { p_today: today }).single()), [today]);
-  const accounts = useAccounts();
   const friends = useFriends();
 
   const reload = () => {
     summary.reload();
-    accounts.reload();
     friends.reload();
   };
   const s = summary.data;
@@ -101,36 +98,6 @@ export default function HomeScreen() {
             />
           );
         })}
-      </View>
-
-      <SectionTitle
-        right={
-          <View style={{ flexDirection: "row", gap: 16 }}>
-            <LinkText onPress={() => router.push("/transfer")}>Transfer</LinkText>
-            <LinkText onPress={() => router.push("/accounts")}>Manage</LinkText>
-          </View>
-        }
-      >
-        Accounts
-      </SectionTitle>
-      <ErrorText>{accounts.error}</ErrorText>
-      <View>
-        {accounts.data?.length === 0 && (
-          <Card>
-            <Muted>Add your first account to start tracking.</Muted>
-            <Button title="Add account" onPress={() => router.push("/add-account")} />
-          </Card>
-        )}
-        {(accounts.data ?? []).map((a, i, all) => (
-          <ListRow
-            key={a.account_id}
-            title={a.name ?? ""}
-            subtitle={accountMeta(a)}
-            right={formatMoney(a.display_amount, a.currency ?? currency)}
-            onPress={() => router.push("/accounts")}
-            last={i === all.length - 1}
-          />
-        ))}
       </View>
     </Screen>
   );

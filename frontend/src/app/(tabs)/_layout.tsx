@@ -13,6 +13,7 @@ export default function TabsLayout() {
     <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: colors.primary, tabBarInactiveTintColor: colors.muted }}>
       <Tabs.Screen name="index" options={{ title: "Home", tabBarIcon: icon("⌂") }} />
       <Tabs.Screen name="calendar" options={{ title: "Calendar", tabBarIcon: icon("▦") }} />
+      <Tabs.Screen name="accounts" options={{ title: "Accounts", tabBarIcon: icon("▤") }} />
       <Tabs.Screen name="balances" options={{ title: "Owe/Owed", tabBarIcon: icon("⇄") }} />
     </Tabs>
   );

@@ -64,10 +64,11 @@ flowchart LR
 ```mermaid
 flowchart TD
   S[Sign up / Log in] --> V[Enter 6-digit<br/>email code] --> W[First-run setup<br/>accounts + current balances] --> H[Home<br/>net worth, month total, debts]
-  H --> AC[Accounts] --> AT[Custom types<br/>asset or liability]
+  AC[Accounts tab] --> AT[Custom types<br/>asset or liability]
+  AC --> T
   H --> C[Calendar] --> D[Day view] --> E[Expense detail]
   H --> A[Add expense] --> SC[Scan receipt - optional] --> RV[Review items] --> SH[Share items] --> WP[Who paid? Save]
-  H --> T[Transfer] --> PA[Pick accounts] --> CF[Confirm]
+  T[Transfer] --> PA[Pick accounts] --> CF[Confirm]
   H --> O[Owe / Owed] --> PD[Person detail] --> SU[Settle up]
   H --> I[Insights] --> BC[By category] --> TR[Trends]
 ```
@@ -77,8 +78,8 @@ flowchart TD
 | Sign up | Email + password, then types the 6-digit code from the confirmation email (no link to click) | Supabase Auth sends `{{ .Token }}` (templates in `backend/supabase/templates/`); the app calls `verifyOtp({ type: 'email' })`. Trigger inserts `profiles` and the user's default categories |
 | First-run setup | Shown while the user owns no accounts at all. Adds the accounts they use (Cash and Debit Card suggested, any type addable) and the amount in each now; every amount is required, 0 allowed | `create_wallets` calls `create_wallet` for each in one database transaction: an `accounts` row plus an `opening` transaction against the system External account. Whether setup is needed is derived (no accounts), not stored |
 | Categories | Adds, renames or deletes any category, the defaults included | Direct writes to `categories`, limited by RLS to the user's own rows; deleting one sets `category_id` to NULL on its expenses and items |
-| Home | Sees net worth (assets minus liabilities), this month's spending, and what friends owe or are owed. With no friends, guests or requests yet, an "Add a friend" button | Net worth query (section 8) |
-| Accounts | Adds, renames or archives accounts; creates custom types, each marked asset or liability | `create_wallet`, `create_account_type`, `archive_account` (only at zero balance) |
+| Home | Sees net worth (assets minus liabilities), this month's spending, and what friends owe or are owed. With no friends, guests or requests yet, an "Add a friend" button. Accounts are not listed here | Net worth query (section 8) |
+| Accounts (own tab) | Lists asset and liability accounts with balances; starts transfers; adds, renames or archives accounts; creates custom types, each marked asset or liability | `create_wallet`, `create_account_type`, `archive_account` (only at zero balance) |
 | Add expense | Amount, one or more places, category, wallet, date (prefilled when started from a calendar day), optional scan and split | `create_expense` RPC: 1 transaction, items, item splits, expense splits, ledger entries, all in one database transaction |
 | Calendar | Month grid shaded by daily total; tap a day, then an expense | Read-only: calendar query (section 8) |
 | Transfer | Pick from and to account (own accounts), amount, note. Paying a credit card bill or repaying an Owe account is a transfer | `create_transfer` RPC: 1 transaction + 2 ledger entries (-X, +X); not counted as spending |

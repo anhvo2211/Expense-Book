@@ -87,7 +87,6 @@ export default function AccountsScreen() {
   return (
     <Screen
       title="Accounts"
-      back
       right={<LinkText onPress={() => router.push("/add-account")}>+ Add</LinkText>}
       refreshing={accounts.loading}
       onRefresh={accounts.reload}
@@ -102,6 +101,7 @@ export default function AccountsScreen() {
           <Text style={{ fontSize: 20, fontWeight: "700", color: colors.text }}>{formatMoney(totals.data?.total_liabilities, currency)}</Text>
         </Card>
       </View>
+      <Button title="Transfer between accounts" variant="secondary" onPress={() => router.push("/transfer")} />
       <ErrorText>{error ?? accounts.error}</ErrorText>
       {section("Assets", list.filter((a) => a.nature === "asset"))}
       {section("Liabilities", list.filter((a) => a.nature === "liability"))}
