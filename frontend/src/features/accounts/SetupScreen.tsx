@@ -6,20 +6,21 @@ import { centsToAmount, parseCents } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
 import { Big, Button, Card, Chip, ChipRow, ErrorText, Field, LinkText, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors } from "@/ui/theme";
-import { useAccountTypes, type AccountType } from "./queries";
+import { CategoryPicker, categoryPayload, describeCategory, type Category } from "./CategoryPicker";
+import { useAccountTypes } from "./queries";
 
 interface Row {
   key: string;
-  typeId: number;
-  name: string;
+  category: Category;
+  name: string; // blank means "use the category's name"
   amount: string; // what is in it now (or owed on it), required
   limit: string; // credit limit, optional, liabilities only
 }
 
 let seq = 0;
-function newRow(t: AccountType): Row {
+function newRow(category: Category): Row {
   seq += 1;
-  return { key: `acc-${seq}`, typeId: t.account_type_id, name: t.name, amount: "", limit: "" };
+  return { key: `acc-${seq}`, category, name: "", amount: "", limit: "" };
 }
 
 /**
@@ -40,36 +41,39 @@ export default function SetupScreen() {
     () =>
       typeList
         .filter((t) => t.user_id === null && (t.name === "Cash" || t.name === "Debit Card"))
-        .map((t): Row => ({ key: `default-${t.account_type_id}`, typeId: t.account_type_id, name: t.name, amount: "", limit: "" })),
+        .map((t): Row => ({ key: `default-${t.account_type_id}`, category: { kind: "existing", typeId: t.account_type_id }, name: "", amount: "", limit: "" })),
     [typeList],
   );
   const rows = edited ?? defaults;
   const setRows = (change: (rs: Row[]) => Row[]) => setEdited(change(rows));
 
-  const typeOf = (id: number) => typeList.find((t) => t.account_type_id === id);
   const update = (key: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
-  const parsed = rows.map((r) => ({
-    row: r,
-    type: typeOf(r.typeId),
-    amount: r.amount.trim() === "" ? null : parseCents(r.amount),
-    limit: r.limit.trim() === "" ? null : parseCents(r.limit),
-  }));
-  const names = rows.map((r) => r.name.trim().toLowerCase());
+  const parsed = rows.map((r) => {
+    const info = describeCategory(r.category, typeList);
+    return {
+      row: r,
+      info,
+      finalName: r.name.trim() || info?.label || "", // a blank name falls back to the category's
+      amount: r.amount.trim() === "" ? null : parseCents(r.amount),
+      limit: r.limit.trim() === "" ? null : parseCents(r.limit),
+    };
+  });
+  const names = parsed.map((p) => p.finalName.toLowerCase());
   const duplicate = names.some((n, i) => n && names.indexOf(n) !== i);
   const valid =
     rows.length > 0 &&
     !duplicate &&
-    parsed.every((p) => p.row.name.trim() && p.type && p.amount !== null && (p.row.limit.trim() === "" || (p.limit !== null && p.limit > 0)));
+    parsed.every((p) => p.finalName && p.info?.complete && p.amount !== null && (p.row.limit.trim() === "" || (p.limit !== null && p.limit > 0)));
 
   async function save() {
     setBusy(true);
     setError(null);
     const wallets = parsed.map((p) => ({
-      name: p.row.name.trim(),
-      account_type_id: p.row.typeId,
+      name: p.finalName,
+      ...categoryPayload(p.row.category),
       opening_balance: centsToAmount(p.amount ?? 0),
-      credit_limit: p.type?.nature === "liability" && p.limit ? centsToAmount(p.limit) : null,
+      credit_limit: p.info?.nature === "liability" && p.limit ? centsToAmount(p.limit) : null,
     }));
     const { error } = await supabase.rpc("create_wallets", { p_wallets: wallets, p_occurred_on: todayIso() });
     if (error) {
@@ -96,23 +100,32 @@ export default function SetupScreen() {
       <SectionTitle>Add an account</SectionTitle>
       <ChipRow>
         {typeList.map((t) => (
-          <Chip key={t.account_type_id} label={`+ ${t.name}`} onPress={() => setRows((rs) => [...rs, newRow(t)])} />
+          <Chip key={t.account_type_id} label={`+ ${t.name}`} onPress={() => setRows((rs) => [...rs, newRow({ kind: "existing", typeId: t.account_type_id })])} />
         ))}
+        <Chip label="+ Custom" onPress={() => setRows((rs) => [...rs, newRow({ kind: "custom", name: "", nature: "asset" })])} />
       </ChipRow>
 
-      {parsed.map(({ row, type }) => {
-        const liability = type?.nature === "liability";
+      {parsed.map(({ row, info, finalName }) => {
+        const liability = info?.nature === "liability";
         return (
           <Card key={row.key} style={{ gap: 10 }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={{ fontSize: 13, fontWeight: "600", color: colors.muted }}>
-                {type?.name ?? "Account"} · {liability ? "money you owe" : "money you have"}
+                {info?.label || "Custom category"} · {liability ? "money you owe" : "money you have"}
               </Text>
-              <Pressable onPress={() => setRows((rs) => rs.filter((r) => r.key !== row.key))} hitSlop={8} accessibilityLabel={`Remove ${row.name || "account"}`}>
+              <Pressable onPress={() => setRows((rs) => rs.filter((r) => r.key !== row.key))} hitSlop={8} accessibilityLabel={`Remove ${finalName || "account"}`}>
                 <Text style={{ color: colors.muted, fontSize: 20 }}>×</Text>
               </Pressable>
             </View>
-            <Field label="Name" value={row.name} onChangeText={(v) => update(row.key, { name: v })} maxLength={60} />
+            <CategoryPicker types={typeList} value={row.category} onChange={(category) => update(row.key, { category })} />
+            <Field
+              label="Account name"
+              value={row.name}
+              onChangeText={(v) => update(row.key, { name: v })}
+              placeholder={info?.label || "Account name"}
+              hint={info?.label ? `Leave blank to call it "${info.label}".` : undefined}
+              maxLength={60}
+            />
             <Field
               label={liability ? "Amount you owe now" : "Amount in it now"}
               value={row.amount}
@@ -121,7 +134,7 @@ export default function SetupScreen() {
               placeholder="0.00"
               hint={liability ? "A positive number, or 0 if you owe nothing." : "Enter 0 if it is empty."}
             />
-            {type?.name === "Credit Card" && (
+            {info?.isCreditCard && (
               <Field label="Credit limit (optional)" value={row.limit} onChangeText={(v) => update(row.key, { limit: v })} keyboardType="decimal-pad" placeholder="1500.00" />
             )}
           </Card>

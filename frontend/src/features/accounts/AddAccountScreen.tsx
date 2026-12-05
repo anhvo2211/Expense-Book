@@ -1,34 +1,45 @@
 import { router } from "expo-router";
 import { useState } from "react";
+import { todayIso } from "@/lib/dates";
 import { centsToAmount, parseCents } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
-import { Button, Chip, ChipRow, ErrorText, Field, Muted, Screen, SectionTitle } from "@/ui/components";
+import { Button, ErrorText, Field, Muted, Screen, SectionTitle } from "@/ui/components";
+import { CategoryPicker, categoryPayload, describeCategory, type Category } from "./CategoryPicker";
 import { useAccountTypes } from "./queries";
 
 export default function AddAccountScreen() {
   const types = useAccountTypes();
+  const [category, setCategory] = useState<Category | null>(null);
   const [name, setName] = useState("");
-  const [typeId, setTypeId] = useState<number | null>(null);
   const [opening, setOpening] = useState("");
   const [limit, setLimit] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const type = types.data?.find((t) => t.account_type_id === typeId);
-  const isLiability = type?.nature === "liability";
+  const info = category ? describeCategory(category, types.data ?? []) : null;
+  const isLiability = info?.nature === "liability";
+  // A blank name falls back to the category's name ("Cash").
+  const finalName = name.trim() || info?.label || "";
   const openingCents = opening.trim() === "" ? 0 : parseCents(opening);
   const limitCents = limit.trim() === "" ? null : parseCents(limit);
-  const valid = !!name.trim() && !!type && openingCents !== null && (limit.trim() === "" || (limitCents !== null && limitCents > 0));
+  const valid =
+    !!category && !!info?.complete && !!finalName && openingCents !== null && (limit.trim() === "" || (limitCents !== null && limitCents > 0));
 
   async function save() {
-    if (!type || openingCents === null) return;
+    if (!category || openingCents === null) return;
     setBusy(true);
     setError(null);
-    const { error } = await supabase.rpc("create_wallet", {
-      p_name: name,
-      p_account_type_id: type.account_type_id,
-      p_opening_balance: centsToAmount(openingCents),
-      p_credit_limit: isLiability && limitCents ? centsToAmount(limitCents) : undefined,
+    // create_wallets (with one element) also creates a custom category, in the same transaction.
+    const { error } = await supabase.rpc("create_wallets", {
+      p_wallets: [
+        {
+          name: finalName,
+          ...categoryPayload(category),
+          opening_balance: centsToAmount(openingCents),
+          credit_limit: isLiability && limitCents ? centsToAmount(limitCents) : null,
+        },
+      ],
+      p_occurred_on: todayIso(),
     });
     setBusy(false);
     if (error) return setError(errorMessage(error));
@@ -37,13 +48,16 @@ export default function AddAccountScreen() {
 
   return (
     <Screen title="Add account" back footer={<Button title="Save account" onPress={save} busy={busy} disabled={!valid} />}>
-      <SectionTitle>Type</SectionTitle>
-      <ChipRow>
-        {(types.data ?? []).map((t) => (
-          <Chip key={t.account_type_id} label={`${t.name} · ${t.nature}`} on={t.account_type_id === typeId} onPress={() => setTypeId(t.account_type_id)} />
-        ))}
-      </ChipRow>
-      <Field label="Name" value={name} onChangeText={setName} placeholder={isLiability ? "Visa, or Mom" : "Everyday Debit"} />
+      <SectionTitle>Category</SectionTitle>
+      <CategoryPicker types={types.data ?? []} value={category} onChange={setCategory} />
+      <Field
+        label="Account name"
+        value={name}
+        onChangeText={setName}
+        placeholder={info?.label || (isLiability ? "Visa, or Mom" : "Everyday Debit")}
+        hint={info?.label ? `Leave blank to call it "${info.label}".` : undefined}
+        maxLength={60}
+      />
       <Field
         label={isLiability ? "Amount you owe now" : "Current balance"}
         value={opening}
@@ -54,7 +68,7 @@ export default function AddAccountScreen() {
       />
       {isLiability && <Field label="Credit limit (credit cards only)" value={limit} onChangeText={setLimit} keyboardType="decimal-pad" placeholder="1500.00" />}
       <Muted>Your first asset account becomes your default wallet: repayments from friends land there.</Muted>
-      <ErrorText>{error}</ErrorText>
+      <ErrorText>{error ?? types.error}</ErrorText>
     </Screen>
   );
 }
