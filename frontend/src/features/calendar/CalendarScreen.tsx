@@ -11,7 +11,8 @@ import { DaySheet } from "./DaySheet";
 import { TransactionRow, matchesSearch, useMonthTransactions, type MyTransaction } from "./transactions";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const SHADES = [colors.white, "#E8F2FF", "#C7DDF8", "#8DBBF0", "#4A8BDF"];
+// Light red tints for how much was spent; light enough that the red and green amounts stay readable.
+const SHADES = [colors.white, "#FDF0EF", "#FADCD9", "#F6C4BF", "#F0A8A1"];
 
 export default function CalendarScreen() {
   const currency = useCurrency();
@@ -46,6 +47,7 @@ export default function CalendarScreen() {
   }
 
   const byDay = useMemo(() => new Map((days.data ?? []).map((d) => [d.occurred_on, d.my_spending])), [days.data]);
+  const incomeByDay = useMemo(() => new Map((days.data ?? []).map((d) => [d.occurred_on, d.my_income])), [days.data]);
   const max = Math.max(0, ...byDay.values());
 
   // 6x7 grid starting on the Sunday on or before the 1st
@@ -95,12 +97,13 @@ export default function CalendarScreen() {
             const iso = toIsoDate(d);
             const inMonth = d.getMonth() === month.getMonth();
             const amount = byDay.get(iso);
+            const earned = incomeByDay.get(iso);
             const isSel = iso === selected;
             return (
               <Pressable
                 key={iso}
                 onPress={() => openDay(d)}
-                accessibilityLabel={`${iso}${amount ? `, spent ${formatMoney(amount, currency)}` : ""}`}
+                accessibilityLabel={`${iso}${amount ? `, spent ${formatMoney(amount, currency)}` : ""}${earned ? `, earned ${formatMoney(earned, currency)}` : ""}`}
                 style={{ width: `${100 / 7}%`, aspectRatio: 0.9, padding: 2 }}
               >
                 <View
@@ -117,8 +120,13 @@ export default function CalendarScreen() {
                 >
                   <Text style={{ fontSize: 13, fontWeight: "600", color: colors.text }}>{d.getDate()}</Text>
                   {amount ? (
-                    <Text style={{ fontSize: 9, color: colors.text }} numberOfLines={1}>
-                      {Math.round(amount)}
+                    <Text style={{ fontSize: 9, fontWeight: "600", color: colors.expense }} numberOfLines={1} adjustsFontSizeToFit>
+                      -{amount.toFixed(2)}
+                    </Text>
+                  ) : null}
+                  {earned ? (
+                    <Text style={{ fontSize: 9, fontWeight: "600", color: colors.income }} numberOfLines={1} adjustsFontSizeToFit>
+                      +{earned.toFixed(2)}
                     </Text>
                   ) : null}
                 </View>
@@ -145,7 +153,7 @@ export default function CalendarScreen() {
         autoCorrect={false}
         clearButtonMode="while-editing"
       />
-      {!monthTx.loading && allTx.length === 0 && <Empty>No transactions this month. Tap a day to add an expense.</Empty>}
+      {!monthTx.loading && allTx.length === 0 && <Empty>No transactions this month. Tap a day to log one.</Empty>}
       {allTx.length > 0 && groups.length === 0 && <Empty>Nothing matches “{search.trim()}”.</Empty>}
       {groups.map((g) => (
         <View key={g.day}>
@@ -159,6 +167,7 @@ export default function CalendarScreen() {
       <DaySheet
         date={selected}
         spending={selected ? (byDay.get(selected) ?? 0) : 0}
+        income={selected ? (incomeByDay.get(selected) ?? 0) : 0}
         transactions={dayTx}
         loading={monthTx.loading}
         currency={currency}

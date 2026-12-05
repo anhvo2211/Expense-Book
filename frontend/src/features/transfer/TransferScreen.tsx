@@ -1,18 +1,22 @@
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { AccountPicker } from "@/features/accounts/AccountPicker";
 import { useAccounts } from "@/features/accounts/queries";
 import { useCurrency } from "@/features/auth/AuthProvider";
-import { todayIso } from "@/lib/dates";
-import { centsToAmount, formatCents, parseCents } from "@/lib/money";
+import { ReceiptCapture, type CapturedReceipt } from "@/features/scan/ReceiptCapture";
+import { parseIsoDate, todayIso } from "@/lib/dates";
+import { centsToAmount, centsToInput, formatCents, parseCents } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
 import { Button, Card, ErrorText, Field, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors } from "@/ui/theme";
 
 export default function TransferScreen() {
   const currency = useCurrency();
+  const params = useLocalSearchParams<{ date?: string }>();
   const accounts = useAccounts();
   const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(params.date ?? todayIso());
+  const [receipt, setReceipt] = useState<CapturedReceipt | null>(null);
   const [from, setFrom] = useState<number | null>(null);
   const [to, setTo] = useState<number | null>(null);
   const [note, setNote] = useState("");
@@ -23,7 +27,7 @@ export default function TransferScreen() {
   const cents = parseCents(amount);
   const fromAcc = list.find((a) => a.account_id === from);
   const toAcc = list.find((a) => a.account_id === to);
-  const valid = cents !== null && cents > 0 && !!fromAcc && !!toAcc;
+  const valid = cents !== null && cents > 0 && !!fromAcc && !!toAcc && parseIsoDate(date) !== null;
 
   let effect = "";
   if (fromAcc && toAcc && cents) {
@@ -41,12 +45,14 @@ export default function TransferScreen() {
       p_from_account: from,
       p_to_account: to,
       p_amount: centsToAmount(cents),
-      p_occurred_on: todayIso(),
+      p_occurred_on: date,
       p_note: note.trim() || undefined,
+      p_attachment_id: receipt?.attachmentId,
     });
     setBusy(false);
     if (error) return setError(errorMessage(error));
-    router.back();
+    if (router.canGoBack()) router.back();
+    else router.replace("/calendar");
   }
 
   return (
@@ -57,6 +63,16 @@ export default function TransferScreen() {
       <SectionTitle>To</SectionTitle>
       <AccountPicker accounts={list} selected={to} disabledId={from} onSelect={setTo} currency={currency} />
       <Field label="Note" value={note} onChangeText={setNote} placeholder="Card bill" />
+      <Field label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate} autoCapitalize="none" />
+      <ReceiptCapture
+        value={receipt}
+        onChange={setReceipt}
+        onRead={(d) => {
+          if (!amount.trim() && d.total_cents.value) setAmount(centsToInput(d.total_cents.value));
+          if (!note.trim() && d.merchant_name.value) setNote(d.merchant_name.value);
+          if (d.occurred_on.value) setDate(d.occurred_on.value);
+        }}
+      />
       <Card style={{ backgroundColor: colors.soft, borderColor: colors.soft }}>
         <Muted>
           {effect ? `${effect} ` : ""}Transfers move money between your accounts and never count as spending.

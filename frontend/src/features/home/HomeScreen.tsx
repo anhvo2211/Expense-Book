@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useAuth, useCurrency } from "@/features/auth/AuthProvider";
 import { formatLongDate, todayIso } from "@/lib/dates";
@@ -6,6 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { unwrap, useAsync } from "@/lib/useAsync";
 import { Avatar, Big, Card, ErrorText, Muted, Screen } from "@/ui/components";
 import { colors } from "@/ui/theme";
+import { AccountMenu } from "./AccountMenu";
 
 export default function HomeScreen() {
   const { profile } = useAuth();
@@ -15,6 +17,7 @@ export default function HomeScreen() {
 
   const summary = useAsync(async () => unwrap(await supabase.rpc("get_home_summary", { p_today: today }).single()), [today]);
   const s = summary.data;
+  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
     <Screen refreshing={summary.loading} onRefresh={summary.reload}>
@@ -23,7 +26,7 @@ export default function HomeScreen() {
           <Muted>{formatLongDate(today)}</Muted>
           <Text style={{ fontSize: 22, fontWeight: "700", color: colors.text }}>Hi, {profile?.display_name ?? ""}</Text>
         </View>
-        <Pressable onPress={() => supabase.auth.signOut()} accessibilityLabel="Sign out">
+        <Pressable onPress={() => setMenuOpen(true)} accessibilityLabel="Account menu" accessibilityRole="button">
           <Avatar name={profile?.display_name ?? "?"} size={40} />
         </Pressable>
       </View>
@@ -44,6 +47,7 @@ export default function HomeScreen() {
           </View>
         </View>
       </Card>
+      <AccountMenu open={menuOpen} onClose={() => setMenuOpen(false)} />
     </Screen>
   );
 }

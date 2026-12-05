@@ -209,6 +209,7 @@ export function ListRow({
   subtitle,
   right,
   rightSub,
+  rightColor,
   action,
   onPress,
   last,
@@ -218,6 +219,7 @@ export function ListRow({
   subtitle?: string;
   right?: string;
   rightSub?: string;
+  rightColor?: string; // e.g. red for money out, green for money in
   action?: ReactNode; // a control after the right text, e.g. a Delete link
   onPress?: () => void;
   last?: boolean;
@@ -237,7 +239,7 @@ export function ListRow({
       </View>
       {right !== undefined && (
         <View style={{ alignItems: "flex-end" }}>
-          <Text style={styles.rowRight}>{right}</Text>
+          <Text style={[styles.rowRight, rightColor ? { color: rightColor } : null]}>{right}</Text>
           {rightSub ? <Text style={styles.rowSub}>{rightSub}</Text> : null}
         </View>
       )}

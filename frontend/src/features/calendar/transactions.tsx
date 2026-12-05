@@ -4,6 +4,7 @@ import { formatMoney } from "@/lib/money";
 import { supabase, type Views } from "@/lib/supabase";
 import { unwrap, useAsync } from "@/lib/useAsync";
 import { Avatar, ListRow } from "@/ui/components";
+import { colors } from "@/ui/theme";
 
 export type MyTransaction = Views<"v_my_transactions">;
 
@@ -69,12 +70,18 @@ export function TransactionRow({ t, currency, last, onOpen }: { t: MyTransaction
   const title = transactionTitle(t);
   const cur = t.currency ?? currency;
   const shared = t.txn_type === "expense" && (t.people_count ?? 1) > 1;
+  // Expenses are money out (red, "-"), income is money in (green, "+"); transfers only move money.
+  const amount = t.my_amount ?? 0;
+  const out = t.txn_type === "expense" || (t.txn_type !== "transfer" && amount < 0);
+  const into = t.txn_type === "income" || (t.txn_type !== "expense" && t.txn_type !== "transfer" && amount > 0);
+  const shown = formatMoney(Math.abs(amount), cur);
   return (
     <ListRow
       left={<Avatar name={title} />}
       title={title}
       subtitle={transactionMeta(t)}
-      right={formatMoney(t.my_amount, cur)}
+      right={out ? `-${shown}` : into ? `+${shown}` : shown}
+      rightColor={out ? colors.expense : into ? colors.income : undefined}
       rightSub={shared ? `of ${formatMoney(t.total_amount, cur)}` : undefined}
       onPress={
         t.txn_type === "expense"

@@ -78,7 +78,7 @@ export default function PersonScreen() {
   }
 
   const note = theyOwe
-    ? `${name}'s payment lands in ${wallet?.name ?? "your wallet"} and is recorded as a settlement.${isGuest ? " As a guest, their side comes from outside your accounts." : ` It leaves ${name}'s default wallet.`}`
+    ? `${name}'s payment lands in ${wallet?.name ?? "your wallet"} and is recorded as a settlement.${isGuest ? "" : ` It leaves ${name}'s default wallet.`}`
     : `Your payment leaves ${wallet?.name ?? "your wallet"} and is recorded as a settlement.${isGuest ? "" : ` It lands in ${name}'s default wallet.`}`;
 
   return (

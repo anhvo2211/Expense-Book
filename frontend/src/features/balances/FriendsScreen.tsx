@@ -1,95 +1,62 @@
+import { router } from "expo-router";
 import { useState } from "react";
-import { Alert } from "react-native";
+import { useCurrency } from "@/features/auth/AuthProvider";
+import { formatMoney } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
-import { Avatar, Button, Card, ErrorText, Field, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
-import { useFriends, type Friend } from "./queries";
+import { Avatar, Button, Card, Empty, ErrorText, Field, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
+import { balanceLine, splittable, useFriends } from "./queries";
 
+/**
+ * Friends are just names: nobody needs an account or has to accept anything.
+ * Each one is stored as a private profile only the user can see (add_guest).
+ */
 export default function FriendsScreen() {
+  const currency = useCurrency();
+  const money = (n: number) => formatMoney(n, currency);
   const friends = useFriends();
-  const [email, setEmail] = useState("");
-  const [guestName, setGuestName] = useState("");
-  const [busy, setBusy] = useState<"friend" | "guest" | null>(null);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
-  const all = friends.data ?? [];
-  const registered = all.filter((f) => f.status === "accepted" && !f.is_guest);
-  const guests = all.filter((f) => f.is_guest);
+  const people = splittable(friends.data);
+  const balanceOf = (id: string) => friends.data?.find((f) => f.user_id === id)?.balance ?? 0;
 
-  async function addFriend() {
-    setBusy("friend");
+  async function add() {
+    setBusy(true);
     setError(null);
     setInfo(null);
-    const { error } = await supabase.rpc("send_friend_request", { p_email: email });
-    setBusy(null);
+    const { error } = await supabase.rpc("add_guest", { p_display_name: name });
+    setBusy(false);
     if (error) return setError(errorMessage(error));
-    setInfo(`Request sent to ${email.trim()}.`);
-    setEmail("");
+    setInfo(`${name.trim()} added.`);
+    setName("");
     friends.reload();
-  }
-
-  async function addGuest() {
-    setBusy("guest");
-    setError(null);
-    setInfo(null);
-    const { error } = await supabase.rpc("add_guest", { p_display_name: guestName });
-    setBusy(null);
-    if (error) return setError(errorMessage(error));
-    setInfo(`${guestName.trim()} added as a guest.`);
-    setGuestName("");
-    friends.reload();
-  }
-
-  function mergeGuest(guest: Friend) {
-    if (registered.length === 0) {
-      Alert.alert("No registered friends", `When ${guest.display_name} joins, add them as a friend, then merge the guest into them.`);
-      return;
-    }
-    Alert.alert(`Merge ${guest.display_name}`, "Move this guest's expenses and debts onto a friend who has joined:", [
-      ...registered.map((f) => ({
-        text: f.display_name ?? "",
-        onPress: async () => {
-          const { error } = await supabase.rpc("merge_guest", { p_guest: guest.user_id!, p_friend: f.user_id! });
-          if (error) setError(errorMessage(error));
-          else setInfo(`${guest.display_name} merged into ${f.display_name}.`);
-          friends.reload();
-        },
-      })),
-      { text: "Cancel", style: "cancel" as const },
-    ]);
   }
 
   return (
-    <Screen title="Friends" back>
+    <Screen title="Friends" back refreshing={friends.loading} onRefresh={friends.reload}>
       <Card>
         <SectionTitle>Add a friend</SectionTitle>
-        <Field label="Their email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="bob@example.com" />
-        <Button title="Send request" onPress={addFriend} busy={busy === "friend"} disabled={!email.includes("@")} />
-      </Card>
-      <Card>
-        <SectionTitle>Add a guest</SectionTitle>
-        <Muted>For someone who is not on the app yet. Only you can see a guest.</Muted>
-        <Field label="Name" value={guestName} onChangeText={setGuestName} placeholder="Carol" />
-        <Button title="Add guest" onPress={addGuest} busy={busy === "guest"} disabled={!guestName.trim()} />
+        <Field label="Name" value={name} onChangeText={setName} placeholder="Carol" maxLength={60} onSubmitEditing={() => name.trim() && add()} />
+        <Button title="Add friend" onPress={add} busy={busy} disabled={!name.trim()} />
+        <Muted>Just a name, so you can split bills with them. Only you can see your friends list.</Muted>
       </Card>
       <ErrorText>{error ?? friends.error}</ErrorText>
       {info && <Muted>{info}</Muted>}
 
-      {guests.length > 0 && (
-        <>
-          <SectionTitle>Guests</SectionTitle>
-          {guests.map((g, i) => (
-            <ListRow
-              key={g.user_id}
-              left={<Avatar name={g.display_name ?? "?"} />}
-              title={g.display_name ?? ""}
-              subtitle="Tap to merge into a friend who joined"
-              onPress={() => mergeGuest(g)}
-              last={i === guests.length - 1}
-            />
-          ))}
-        </>
-      )}
+      <SectionTitle>Your friends</SectionTitle>
+      {!friends.loading && people.length === 0 && <Empty>No friends yet.</Empty>}
+      {people.map((p, i) => (
+        <ListRow
+          key={p.user_id}
+          left={<Avatar name={p.display_name} />}
+          title={p.display_name}
+          subtitle={balanceLine(p.display_name, balanceOf(p.user_id), money)}
+          onPress={() => router.push(`/person/${p.user_id}`)}
+          last={i === people.length - 1}
+        />
+      ))}
     </Screen>
   );
 }

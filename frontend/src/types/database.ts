@@ -598,6 +598,12 @@ isOneToOne: false
       referencedRelation: "merchants"
       referencedColumns: ["merchant_id"]
     },{
+      foreignKeyName: "transaction_places_merchant_id_fkey"
+      columns: ["merchant_id"]
+isOneToOne: false
+      referencedRelation: "v_my_places"
+      referencedColumns: ["merchant_id"]
+    },{
       foreignKeyName: "transaction_places_transaction_id_fkey"
       columns: ["transaction_id"]
 isOneToOne: false
@@ -762,6 +768,14 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"v_my_places": {
+                  Row: {
+                    "address": string | null,"currency": string | null,"last_visit": string | null,"merchant_id": number,"my_spent": number | null,"name": string,"visits": number | null
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    
+                  ]
                 },"v_my_transactions": {
                   Row: {
                     "account_names": string | null,"category_name": string | null,"currency": string,"description": string | null,"i_paid": boolean | null,"my_amount": number | null,"occurred_on": string,"paid_by": string,"paid_by_name": string,"people_count": number | null,"place_names": string | null,"total_amount": number,"transaction_id": number,"txn_type": Database["public"]['Enums']["txn_type"]
@@ -814,8 +828,11 @@ isOneToOne: false
 "create_group":
 { Args: { "p_members": (string)[],"p_name": string }; Returns: number
                            },
+"create_income":
+{ Args: { "p_account_id": number,"p_amount": number,"p_attachment_id"?: number,"p_description"?: string,"p_occurred_on"?: string }; Returns: number
+                           },
 "create_transfer":
-{ Args: { "p_amount": number,"p_from_account": number,"p_note"?: string,"p_occurred_on"?: string,"p_to_account": number }; Returns: number
+{ Args: { "p_amount": number,"p_attachment_id"?: number,"p_from_account": number,"p_note"?: string,"p_occurred_on"?: string,"p_to_account": number }; Returns: number
                            },
 "create_wallet":
 { Args: { "p_account_type_id": number,"p_credit_limit"?: number,"p_currency"?: string,"p_name": string,"p_occurred_on"?: string,"p_opening_balance"?: number }; Returns: number
@@ -828,7 +845,7 @@ isOneToOne: false
                            },
 "get_calendar_month":
 { Args: { "p_month": string }; Returns: {
-              "my_spending": number,"occurred_on": string
+              "my_income": number,"my_spending": number,"occurred_on": string
             }[]
                            },
 "get_home_summary":

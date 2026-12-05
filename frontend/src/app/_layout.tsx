@@ -16,6 +16,8 @@ function RootStack() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="add-account" options={{ presentation: "modal" }} />
         <Stack.Screen name="transfer" options={{ presentation: "modal" }} />
+        <Stack.Screen name="income" options={{ presentation: "modal" }} />
+        <Stack.Screen name="places" />
         <Stack.Screen name="friends" />
         <Stack.Screen name="categories" />
         <Stack.Screen name="expense/new" options={{ presentation: "modal" }} />

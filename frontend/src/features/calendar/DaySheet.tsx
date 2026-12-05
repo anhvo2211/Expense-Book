@@ -1,4 +1,5 @@
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
+import { useState } from "react";
 import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { formatLongDate } from "@/lib/dates";
@@ -11,6 +12,7 @@ import { TransactionRow, type MyTransaction } from "./transactions";
 export function DaySheet({
   date,
   spending,
+  income,
   transactions,
   loading,
   currency,
@@ -18,15 +20,26 @@ export function DaySheet({
 }: {
   date: string | null; // null = closed
   spending: number; // my spending that day, from get_calendar_month
+  income: number; // money in that day, from get_calendar_month
   transactions: MyTransaction[];
   loading: boolean;
   currency: string;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const [choosing, setChoosing] = useState(false);
+  const close = () => {
+    setChoosing(false);
+    onClose();
+  };
+  // Each kind can start from a receipt photo, but none needs one.
+  function log(pathname: "/scan" | "/income" | "/transfer") {
+    close();
+    router.push({ pathname, params: { date: date ?? undefined } } as Href);
+  }
   return (
-    <Modal visible={!!date} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={{ flex: 1, backgroundColor: "rgba(15, 39, 66, 0.35)" }} onPress={onClose} accessibilityLabel="Close" />
+    <Modal visible={!!date} transparent animationType="slide" onRequestClose={close}>
+      <Pressable style={{ flex: 1, backgroundColor: "rgba(15, 39, 66, 0.35)" }} onPress={close} accessibilityLabel="Close" />
       <View
         style={{
           position: "absolute",
@@ -46,24 +59,32 @@ export function DaySheet({
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
             <View>
               <Text style={{ fontSize: 18, fontWeight: "700", color: colors.text }}>{date ? formatLongDate(date) : ""}</Text>
-              <Muted>Spent {formatMoney(spending, currency)}</Muted>
+              <Text>
+                <Text style={{ color: colors.expense, fontWeight: "600" }}>Spent {formatMoney(spending, currency)}</Text>
+                {income > 0 ? <Text style={{ color: colors.income, fontWeight: "600" }}>{`  ·  Earned ${formatMoney(income, currency)}`}</Text> : null}
+              </Text>
             </View>
-            <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close">
+            <Pressable onPress={close} hitSlop={12} accessibilityLabel="Close">
               <Text style={{ fontSize: 24, color: colors.muted }}>×</Text>
             </Pressable>
           </View>
-          <Button
-            title="+ Add expense"
-            onPress={() => {
-              onClose();
-              router.push({ pathname: "/scan", params: { date: date ?? undefined } });
-            }}
-          />
+          {choosing ? (
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Button title="Expense" onPress={() => log("/scan")} style={{ flex: 1, backgroundColor: colors.expense }} />
+                <Button title="Income" onPress={() => log("/income")} style={{ flex: 1, backgroundColor: colors.income }} />
+                <Button title="Transfer" variant="secondary" onPress={() => log("/transfer")} style={{ flex: 1 }} />
+              </View>
+              <Muted>You can scan or attach a receipt for any of them, or skip it.</Muted>
+            </View>
+          ) : (
+            <Button title="+ Log transaction" onPress={() => setChoosing(true)} />
+          )}
         </View>
         <ScrollView style={{ marginTop: 8 }} contentContainerStyle={{ paddingHorizontal: 20 }}>
           {!loading && transactions.length === 0 && <Empty>No transactions on this day.</Empty>}
           {transactions.map((t, i) => (
-            <TransactionRow key={t.transaction_id} t={t} currency={currency} last={i === transactions.length - 1} onOpen={onClose} />
+            <TransactionRow key={t.transaction_id} t={t} currency={currency} last={i === transactions.length - 1} onOpen={close} />
           ))}
         </ScrollView>
       </View>

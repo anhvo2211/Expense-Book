@@ -152,7 +152,7 @@ export default function ShareScreen() {
               {addingTo === item.key && (
                 <ChipRow>
                   {addable.map((c) => (
-                    <Chip key={c.user_id} label={c.is_guest ? `${c.display_name} (guest)` : c.display_name} onPress={() => addPerson(item, c.user_id)} />
+                    <Chip key={c.user_id} label={c.display_name} onPress={() => addPerson(item, c.user_id)} />
                   ))}
                   {addable.length === 0 && (
                     <Muted>{candidates.length === 0 ? "No friends yet. Add them on the Owe/Owed tab." : "Everyone is already on this item."}</Muted>

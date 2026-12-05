@@ -66,12 +66,12 @@ export default function BalancesScreen() {
 
       <SectionTitle>People</SectionTitle>
       <View>
-        {people.length === 0 && <Empty>No friends yet. Add a friend by email, or a guest for someone who is not on the app.</Empty>}
+        {people.length === 0 && <Empty>No friends yet. Add one by name below.</Empty>}
         {people.map((f, i) => (
           <ListRow
             key={f.user_id}
             left={<Avatar name={f.display_name ?? "?"} />}
-            title={`${f.display_name}${f.is_guest ? " · guest" : ""}`}
+            title={f.display_name ?? ""}
             subtitle={balanceLine(f.display_name ?? "", f.balance ?? 0, money)}
             right={(f.balance ?? 0) === 0 ? "" : money(Math.abs(f.balance ?? 0))}
             onPress={() => router.push(`/person/${f.user_id}`)}

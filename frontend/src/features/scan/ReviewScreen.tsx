@@ -5,7 +5,7 @@ import { useCurrency } from "@/features/auth/AuthProvider";
 import { useAccounts } from "@/features/accounts/queries";
 import { PlacesEditor } from "@/features/expenses/places";
 import { useCategories } from "@/features/expenses/queries";
-import { formatCents } from "@/lib/money";
+import { formatCents, formatMoney } from "@/lib/money";
 import { Button, Card, Chip, ChipRow, ErrorText, Field, LinkText, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors, radius } from "@/ui/theme";
 import { blankItem, draftTotals, itemLineCents, LOW_CONFIDENCE, useDraft } from "./draft";
@@ -198,7 +198,12 @@ export default function ReviewScreen() {
       <SectionTitle>Wallet (if you paid)</SectionTitle>
       <ChipRow>
         {(accounts.data ?? []).map((a) => (
-          <Chip key={a.account_id} label={a.name ?? ""} on={a.account_id === draft.accountId} onPress={() => set({ accountId: a.account_id })} />
+          <Chip
+            key={a.account_id}
+            label={`${a.name ?? ""} · ${formatMoney(a.display_amount, a.currency ?? currency)}`}
+            on={a.account_id === draft.accountId}
+            onPress={() => set({ accountId: a.account_id })}
+          />
         ))}
       </ChipRow>
       <ErrorText>{accounts.error ?? categories.error}</ErrorText>

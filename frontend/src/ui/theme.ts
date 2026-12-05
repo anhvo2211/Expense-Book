@@ -13,6 +13,8 @@ export const colors = {
   warning: "#A34A06",
   warningBg: "#FFF1E5",
   danger: "#B3261E",
+  expense: "#C62828", // money out (spending)
+  income: "#1E7D4F", // money in
   dangerBg: "#FDECEA",
   success: "#1E7D4F",
   successBg: "#E7F6EE",
