@@ -70,8 +70,9 @@ export async function scanReceipt(attachmentId: number): Promise<ReceiptDraft> {
   return data.draft;
 }
 
-/** A short-lived URL to show a private receipt photo. */
-export async function receiptUrl(storagePath: string): Promise<string | null> {
-  const { data } = await supabase.storage.from("receipts").createSignedUrl(storagePath, 600);
-  return data?.signedUrl ?? null;
+/** Short-lived URLs to show private receipt photos: one request for all of them. */
+export async function receiptUrls(storagePaths: string[]): Promise<string[]> {
+  if (storagePaths.length === 0) return [];
+  const { data } = await supabase.storage.from("receipts").createSignedUrls(storagePaths, 600);
+  return (data ?? []).map((d) => d.signedUrl).filter((u): u is string => !!u);
 }

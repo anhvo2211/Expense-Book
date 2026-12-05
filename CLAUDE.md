@@ -74,6 +74,10 @@ supabase functions serve --env-file supabase/functions/.env   # see supabase/fun
 supabase secrets set OCR_SPACE_API_KEY=...
 docker run --rm -v "$PWD/supabase/functions/scan-receipt:/app" -w /app denoland/deno test --allow-net=jsr.io parse_test.ts
 
+# Performance (local database only; `supabase db reset` afterwards restores the seed data)
+docker exec -i supabase_db_Expense-Book psql -U postgres -d postgres < supabase/perf/volume.sql   # ~400k transactions
+docker exec -i supabase_db_Expense-Book psql -U postgres -d postgres < supabase/perf/bench.sql    # explain (analyze, buffers) of the core reads
+
 # Remote (only when asked)
 supabase db push                  # apply new migrations to the linked project
 
@@ -132,7 +136,8 @@ npx expo install <package>     # not npm install: picks SDK-compatible versions
 - The `analytics` schema is never exposed through the API.
 
 **Performance work**
-- Before claiming a query is faster, show `explain (analyze, buffers)` output from before and after on the generated large dataset, and record the numbers in `design.md`.
+- Before claiming a query is faster, show `explain (analyze, buffers)` output from before and after on the generated large dataset (`supabase/perf/`), and record the numbers in `design.md`.
+- Policies never call a boolean function per row (`using (private.is_party(id))`): use the set helpers, `id in (select private.my_txn_ids())` / `user_id in (select private.my_people())`.
 
 ## Security
 

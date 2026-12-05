@@ -18,19 +18,13 @@ export default function PersonScreen() {
   const accounts = useAccounts();
 
   const data = useAsync(async () => {
-    const friend = unwrapMaybe(await supabase.from("v_my_friends").select("*").eq("user_id", id).maybeSingle());
-    const theirSplits = unwrap(await supabase.from("expense_splits").select("transaction_id").eq("user_id", id));
-    const ids = theirSplits.map((s) => s.transaction_id);
-    const filter = ids.length ? `paid_by.eq.${id},transaction_id.in.(${ids.join(",")})` : `paid_by.eq.${id}`;
-    const expenses = unwrap(
-      await supabase
-        .from("v_my_expenses")
-        .select("transaction_id, occurred_on, place_names, description, total_amount, my_share, i_paid, paid_by_name, currency")
-        .or(filter)
-        .order("occurred_on", { ascending: false })
-        .limit(50),
-    );
-    return { friend, expenses };
+    // Two independent requests, sent together. get_expenses_with finds the shared
+    // expenses in the database instead of fetching split ids and sending them back.
+    const [friendRes, expensesRes] = await Promise.all([
+      supabase.from("v_my_friends").select("*").eq("user_id", id).maybeSingle(),
+      supabase.rpc("get_expenses_with", { p_friend: id, p_limit: 50 }),
+    ]);
+    return { friend: unwrapMaybe(friendRes), expenses: unwrap(expensesRes) };
   }, [id]);
 
   const balance = data.data?.friend?.balance ?? 0; // positive: they owe me

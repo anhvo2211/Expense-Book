@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Alert, Text, View } from "react-native";
 import { useUserId } from "@/features/auth/AuthProvider";
-import { receiptUrl } from "@/features/scan/api";
+import { receiptUrls } from "@/features/scan/api";
 import { formatLongDate } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
@@ -18,22 +18,25 @@ export default function ExpenseDetailScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const detail = useAsync(async () => {
-    const txn = unwrap(
+    // The expense with its places, splits, items and photos in one request (embedded selects),
+    // then one request that signs every photo URL.
+    const { expense_splits: splits, transaction_items: items, attachments, ...txn } = unwrap(
       await supabase
         .from("transactions")
         .select(
-          "transaction_id, occurred_on, description, subtotal, tax_amount, tip_amount, total_amount, currency, paid_by, created_by, transaction_places(position, merchants(name, address)), categories(name)",
+          `transaction_id, occurred_on, description, subtotal, tax_amount, tip_amount, total_amount, currency, paid_by, created_by,
+           transaction_places(position, merchants(name, address)), categories(name),
+           expense_splits(user_id, share_amount, profiles(display_name)),
+           transaction_items(item_id, name, quantity, unit_price, discount_amount, line_total, ocr_confidence, split_by, position, item_splits(user_id, share)),
+           attachments(attachment_id, storage_path)`,
         )
         .eq("transaction_id", txnId)
+        .order("share_amount", { referencedTable: "expense_splits", ascending: false })
+        .order("position", { referencedTable: "transaction_items" })
         .single(),
     );
-    const [splits, items, attachments] = await Promise.all([
-      supabase.from("expense_splits").select("user_id, share_amount, profiles(display_name)").eq("transaction_id", txnId).order("share_amount", { ascending: false }),
-      supabase.from("transaction_items").select("item_id, name, quantity, unit_price, discount_amount, line_total, ocr_confidence, split_by, item_splits(user_id, share)").eq("transaction_id", txnId).order("position"),
-      supabase.from("attachments").select("attachment_id, storage_path").eq("transaction_id", txnId),
-    ]);
-    const photos = await Promise.all(unwrap(attachments).map((a) => receiptUrl(a.storage_path)));
-    return { txn, splits: unwrap(splits), items: unwrap(items), photos: photos.filter((u): u is string => !!u) };
+    const photos = await receiptUrls(attachments.map((a) => a.storage_path));
+    return { txn, splits, items, photos };
   }, [txnId]);
 
   if (!detail.data) {

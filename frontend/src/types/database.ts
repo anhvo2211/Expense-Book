@@ -848,6 +848,30 @@ isOneToOne: false
               "my_income": number,"my_spending": number,"occurred_on": string
             }[]
                            },
+"get_expenses_with":
+{ Args: { "p_friend": string,"p_limit"?: number }; Returns: {
+              "category_id": number | null,
+"category_name": string | null,
+"created_by": string,
+"currency": string,
+"description": string | null,
+"has_receipt": boolean | null,
+"i_paid": boolean | null,
+"my_share": number | null,
+"occurred_on": string,
+"paid_by": string,
+"paid_by_name": string,
+"people_count": number | null,
+"place_names": string | null,
+"total_amount": number,
+"transaction_id": number
+            }[]
+                          SetofOptions: {
+        from: "*"
+        to: "v_my_expenses"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
 "get_home_summary":
 { Args: { "p_today": string }; Returns: {
               "i_owe": number,"month_spending": number,"net_worth": number,"owed_to_me": number,"total_assets": number,"total_liabilities": number

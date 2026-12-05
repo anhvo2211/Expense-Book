@@ -438,25 +438,24 @@ Rules:
 ```sql
 create schema if not exists private;
 
-create function private.is_party(p_txn bigint) returns boolean
-language sql stable security definer set search_path = '' as $$
-  select exists (
-           select 1 from public.transactions t
-           where t.transaction_id = p_txn
-             and (select auth.uid()) in (t.created_by, t.paid_by))
-      or exists (
-           select 1 from public.expense_splits s
-           where s.transaction_id = p_txn
-             and s.user_id = (select auth.uid()));
+-- "Every transaction I am a party to", computed once per query (each branch
+-- through an index), not a boolean function called once per row.
+create function private.my_txn_ids() returns setof bigint
+language sql stable security definer set search_path = '' rows 1000 as $$
+  select transaction_id from public.transactions   where created_by = (select auth.uid())
+  union select transaction_id from public.transactions   where paid_by   = (select auth.uid())
+  union select transaction_id from public.expense_splits where user_id   = (select auth.uid())
+  union select transaction_id from public.settlements    where from_user = (select auth.uid())
+  union select transaction_id from public.settlements    where to_user   = (select auth.uid());
 $$;
 
 alter table public.transactions enable row level security;
 create policy "parties read transactions" on public.transactions
-  for select to authenticated using (private.is_party(transaction_id));
+  for select to authenticated using (transaction_id in (select private.my_txn_ids()));
 
 alter table public.expense_splits enable row level security;
 create policy "parties read splits" on public.expense_splits
-  for select to authenticated using (private.is_party(transaction_id));
+  for select to authenticated using (transaction_id in (select private.my_txn_ids()));
 
 alter table public.accounts enable row level security;
 create policy "owners read accounts" on public.accounts
@@ -470,7 +469,7 @@ create policy "owners read their entries" on public.ledger_entries
               and a.user_id = (select auth.uid())));
 ```
 
-`transaction_items`, `item_splits`, `attachments` and `settlements` follow the `is_party` pattern. `profiles` can be read by the user and their accepted friends and group members (`private.is_connected(user_id)`).
+`transaction_items`, `item_splits`, `attachments`, `settlements`, `transaction_places` and `merchants` follow the same pattern. `profiles` can be read by anyone the user is connected to: `user_id in (select private.my_people())` (themselves, friendship rows either way, their guests, group co-members, and anyone they share an expense or settlement with). Policies never call a per-row boolean function: that was an N+1 inside the database (section 10.4). `private.is_party` and `private.is_connected` still exist as the reference definitions, and pgTAP test 17 checks the set-based policies show exactly what they allow.
 
 ### 6.3 Storage
 
@@ -496,7 +495,7 @@ create policy "owners read their entries" on public.ledger_entries
 | `add_guest(name)`, `merge_guest(guest, friend)` | profiles, friendships; merge rewrites splits, payers, settlements | Guests are visible only to their owner and to people on shared expenses. Merge refuses if guest and friend share an expense |
 | `create_group(name, members)` | groups, group_members | Members must be friends or guests |
 
-Read-only helpers (`security invoker`): `get_home_summary(today)`, `get_calendar_month(month)`, `get_month_total(month)` and `preview_expense_shares(total, items, split_with)`, plus the views `v_account_balances`, `v_pairwise_balances`, `v_my_balances`, `v_my_expenses`, `v_my_transactions`, `v_my_places` and `v_my_friends`. `get_calendar_month` returns each day's `my_spending` and `my_income` (money in to the caller's accounts from income transactions). `v_my_transactions` lists every transaction the caller is part of, of any type, with `my_amount` (an expense: the caller's share; a transfer: the amount moved; anything else: the net change to the caller's accounts) and `account_names` (the caller's accounts it touched; a transfer reads "From → To"). Home totals count only accounts in the user's home currency, because there is no FX conversion.
+Read-only helpers (`security invoker`): `get_home_summary(today)`, `get_calendar_month(month)`, `get_month_total(month)`, `get_expenses_with(friend, limit)` (the person screen's shared expenses in one query) and `preview_expense_shares(total, items, split_with)`, plus the views `v_account_balances`, `v_pairwise_balances`, `v_my_balances`, `v_my_expenses`, `v_my_transactions`, `v_my_places` and `v_my_friends`. `get_calendar_month` returns each day's `my_spending` and `my_income` (money in to the caller's accounts from income transactions). `v_my_transactions` lists every transaction the caller is part of, of any type, with `my_amount` (an expense: the caller's share; a transfer: the amount moved; anything else: the net change to the caller's accounts) and `account_names` (the caller's accounts it touched; a transfer reads "From → To"). Home totals count only accounts in the user's home currency, because there is no FX conversion.
 
 `create_expense` signature:
 
@@ -688,6 +687,30 @@ Because the raw JSON is kept, `reparse: true` parses the stored `ocr_raw` again 
   - monthly range partitioning of `transactions`
   - RLS helper changes
 - Keep the numbers here for the resume.
+
+#### Round 1: N+1 queries and indexes (2026-12-05)
+
+Dataset: `backend/supabase/perf/volume.sql` (local only): 5,054 profiles, 403,408 transactions, 404,989 expense splits, 806,816 ledger entries, 20,000 merchants. The benchmark user has 3,000 expenses over two years (a third shared with 50 friends), 300 transfers and 100 incomes. Queries: `backend/supabase/perf/bench.sql`, run as `authenticated` with the user's JWT so RLS applies. Warm cache; "after" is the median of 3 runs.
+
+| Query (screen) | Before | After | Buffers before → after |
+| --- | ---: | ---: | --- |
+| Q1 month of transactions (Calendar list) | 3,902 ms | 29 ms | 2,367,643 → 58,803 |
+| Q2 day totals (Calendar grid) | 69 ms | 9 ms | 65,852 → 20,799 |
+| Q3 `get_home_summary` (Home) | 3,492 ms | 27 ms | 2,865,147 → 91,488 |
+| Q4 `v_my_places` (Places) | 4,995 ms | 27 ms | 2,908,320 → 74,319 |
+| Q5 `v_my_friends` (Owe/Owed, Friends, Share) | 177,689 ms | 21 ms | 141,991,810 → 78,783 |
+| Q6 one expense with splits and items (Expense detail) | 4.4 ms | 7.7 ms | 1,671 → 639 |
+| Q7 expenses shared with a friend (Person) | 24 ms | 23 ms | 10,198 → 40,823 |
+
+What the plans showed and what changed (`20261205231733_rls_set_helpers_and_view_rewrites.sql`):
+
+1. **N+1 inside RLS.** Policies called `private.is_party(transaction_id)` and `private.is_connected(user_id)` once per row. Q1 spent 3.8 s in a sequential scan of `profiles` running `is_connected` 5,054 times; Q3 and Q4 scanned all 403k transactions running `is_party` on each. Now `private.my_txn_ids()` and `private.my_people()` return the caller's set once per query and policies test membership (a hashed lookup per row).
+2. **N+1 in `v_my_friends`.** The plan re-ran the whole pairwise-balance aggregate once per friend (`loops=50`, 3.5 s each). `v_my_balances` now only aggregates pairs that involve the caller (each side through an index, grouped before the profile lookup), and `v_my_friends` materializes it once.
+3. **Views start from my transactions.** `v_my_expenses` and `v_my_transactions` semi-join `private.my_txn_ids()`, so the planner fetches the caller's ~3,400 transactions by primary key instead of scanning everyone's.
+4. **Index.** Every foreign key and every column a policy filters on already had an index (checked against `pg_constraint`/`pg_index`). Added `transactions (transaction_id) include (occurred_on, txn_type, paid_by)`: "my splits joined to their transaction's date, type and payer" (Home month spending, calendar totals, balances) becomes an index-only scan, 10.3 ms → 6.9 ms on the month-spending query. Tried and rejected: `expense_splits (user_id, transaction_id) include (share_amount)`, which made the planner rescan all of the caller's splits for every row of Q1 (30 ms → 40 ms).
+5. **App round trips.** Expense detail: 4 requests plus one signed-URL request per photo → one embedded select plus one `createSignedUrls` call. Person screen: three sequential requests, one sending every shared transaction id back in the URL → `get_expenses_with(friend)` plus the friend row, in parallel.
+
+Trade-off: a query that touches one row (Q6) now pays the fixed cost of building the caller's sets (~2 ms each), so it got slightly slower; Q7 reads more buffers for the same reason but runs in the same time. Every list and total got 100x to 8,000x faster.
 
 ### 10.5 Dashboard
 

@@ -3,7 +3,7 @@ import { addMonths, toIsoDate } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { supabase, type Views } from "@/lib/supabase";
 import { unwrap, useAsync } from "@/lib/useAsync";
-import { Avatar, ListRow } from "@/ui/components";
+import { ListRow } from "@/ui/components";
 import { colors } from "@/ui/theme";
 
 export type MyTransaction = Views<"v_my_transactions">;
@@ -77,7 +77,6 @@ export function TransactionRow({ t, currency, last, onOpen }: { t: MyTransaction
   const shown = formatMoney(Math.abs(amount), cur);
   return (
     <ListRow
-      left={<Avatar name={title} />}
       title={title}
       subtitle={transactionMeta(t)}
       right={out ? `-${shown}` : into ? `+${shown}` : shown}
