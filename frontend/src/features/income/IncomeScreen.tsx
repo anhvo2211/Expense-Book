@@ -2,16 +2,22 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { AccountPicker } from "@/features/accounts/AccountPicker";
 import { useAccounts } from "@/features/accounts/queries";
-import { useCurrency } from "@/features/auth/AuthProvider";
+import { useCurrency, useUserId } from "@/features/auth/AuthProvider";
+import { useCategories } from "@/features/expenses/queries";
 import { ReceiptCapture, type CapturedReceipt } from "@/features/scan/ReceiptCapture";
 import { parseIsoDate, todayIso } from "@/lib/dates";
 import { centsToAmount, centsToInput, parseCents } from "@/lib/money";
 import { errorMessage, supabase } from "@/lib/supabase";
-import { Button, ErrorText, Field, Screen, SectionTitle } from "@/ui/components";
+import { Button, Chip, ChipRow, ErrorText, Field, Screen, SectionTitle } from "@/ui/components";
 
 /** Money coming in: pay, a refund, a gift. Saved with create_income. */
 export default function IncomeScreen() {
   const currency = useCurrency();
+  const me = useUserId();
+  const categories = useCategories("income");
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [newCategory, setNewCategory] = useState("");
   const params = useLocalSearchParams<{ date?: string }>();
   const accounts = useAccounts();
   const [amount, setAmount] = useState("");
@@ -29,6 +35,21 @@ export default function IncomeScreen() {
   const cents = parseCents(amount);
   const valid = cents !== null && cents > 0 && accountId !== null && parseIsoDate(date) !== null;
 
+  // Income categories are the user's own rows in `categories` (kind = income).
+  async function addCategory() {
+    setError(null);
+    const { data, error } = await supabase
+      .from("categories")
+      .insert({ user_id: me, name: newCategory.trim(), kind: "income" })
+      .select("category_id")
+      .single();
+    if (error) return setError(errorMessage(error));
+    setCategoryId(data.category_id);
+    setNewCategory("");
+    setAdding(false);
+    categories.reload();
+  }
+
   async function save() {
     if (!valid || cents === null || accountId === null) return;
     setBusy(true);
@@ -38,6 +59,7 @@ export default function IncomeScreen() {
       p_amount: centsToAmount(cents),
       p_occurred_on: date,
       p_description: source.trim() || undefined,
+      p_category_id: categoryId ?? undefined,
       p_attachment_id: receipt?.attachmentId,
     });
     setBusy(false);
@@ -49,7 +71,20 @@ export default function IncomeScreen() {
   return (
     <Screen title="Log income" back footer={<Button title="Save income" onPress={save} busy={busy} disabled={!valid} />}>
       <Field label="Amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" style={{ fontSize: 28, fontWeight: "700" }} />
-      <Field label="From" value={source} onChangeText={setSource} placeholder="Salary, refund, gift…" maxLength={200} />
+      <SectionTitle>From</SectionTitle>
+      <ChipRow>
+        {(categories.data ?? []).map((c) => (
+          <Chip key={c.category_id} label={c.label} on={c.category_id === categoryId} onPress={() => setCategoryId(c.category_id === categoryId ? null : c.category_id)} />
+        ))}
+        <Chip label={adding ? "Cancel" : "+ Add"} on={adding} onPress={() => setAdding(!adding)} />
+      </ChipRow>
+      {adding && (
+        <>
+          <Field label="New income category" value={newCategory} onChangeText={setNewCategory} placeholder="Tutoring" maxLength={40} autoFocus />
+          <Button title="Add category" variant="secondary" onPress={addCategory} disabled={!newCategory.trim()} />
+        </>
+      )}
+      <Field label="Note (optional)" value={source} onChangeText={setSource} placeholder="December paycheck" maxLength={200} />
       <Field label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate} autoCapitalize="none" />
       <SectionTitle>Into account</SectionTitle>
       <AccountPicker accounts={list} selected={accountId} onSelect={setAccountId} currency={currency} />
@@ -62,7 +97,7 @@ export default function IncomeScreen() {
           if (d.occurred_on.value) setDate(d.occurred_on.value);
         }}
       />
-      <ErrorText>{error ?? accounts.error}</ErrorText>
+      <ErrorText>{error ?? accounts.error ?? categories.error}</ErrorText>
     </Screen>
   );
 }

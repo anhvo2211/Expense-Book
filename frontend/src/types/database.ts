@@ -145,14 +145,14 @@ isOneToOne: false
                   ]
                 },"categories": {
                   Row: {
-                    "category_id": number,"icon": string | null,"name": string,"user_id": string
+                    "category_id": number,"icon": string | null,"kind": Database["public"]['Enums']["category_kind"],"name": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "category_id"?: never,"icon"?: string | null,"name": string,"user_id": string
+                    "category_id"?: never,"icon"?: string | null,"kind"?: Database["public"]['Enums']["category_kind"],"name": string,"user_id": string
                   }
                   Update: {
-                    "category_id"?: never,"icon"?: string | null,"name"?: string,"user_id"?: string
+                    "category_id"?: never,"icon"?: string | null,"kind"?: Database["public"]['Enums']["category_kind"],"name"?: string,"user_id"?: string
                   }
                   Relationships: [
                     {
@@ -829,7 +829,7 @@ isOneToOne: false
 { Args: { "p_members": (string)[],"p_name": string }; Returns: number
                            },
 "create_income":
-{ Args: { "p_account_id": number,"p_amount": number,"p_attachment_id"?: number,"p_description"?: string,"p_occurred_on"?: string }; Returns: number
+{ Args: { "p_account_id": number,"p_amount": number,"p_attachment_id"?: number,"p_category_id"?: number,"p_description"?: string,"p_occurred_on"?: string }; Returns: number
                            },
 "create_transfer":
 { Args: { "p_amount": number,"p_attachment_id"?: number,"p_from_account": number,"p_note"?: string,"p_occurred_on"?: string,"p_to_account": number }; Returns: number
@@ -884,7 +884,7 @@ isOneToOne: false
                            }
           }
           Enums: {
-            "account_nature": "asset"|"liability","attachment_kind": "receipt"|"item","friendship_status": "pending"|"accepted"|"blocked","item_source": "manual"|"ocr","item_split_method": "equal"|"quantity"|"amount","ocr_status": "none"|"pending"|"done"|"failed","split_method": "equal"|"exact"|"percent"|"by_item","txn_type": "expense"|"income"|"transfer"|"settlement"|"opening"
+            "account_nature": "asset"|"liability","attachment_kind": "receipt"|"item","category_kind": "expense"|"income","friendship_status": "pending"|"accepted"|"blocked","item_source": "manual"|"ocr","item_split_method": "equal"|"quantity"|"amount","ocr_status": "none"|"pending"|"done"|"failed","split_method": "equal"|"exact"|"percent"|"by_item","txn_type": "expense"|"income"|"transfer"|"settlement"|"opening"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -1004,7 +1004,7 @@ export const Constants = {
           }
         },"public": {
           Enums: {
-            "account_nature": ["asset", "liability"],"attachment_kind": ["receipt", "item"],"friendship_status": ["pending", "accepted", "blocked"],"item_source": ["manual", "ocr"],"item_split_method": ["equal", "quantity", "amount"],"ocr_status": ["none", "pending", "done", "failed"],"split_method": ["equal", "exact", "percent", "by_item"],"txn_type": ["expense", "income", "transfer", "settlement", "opening"]
+            "account_nature": ["asset", "liability"],"attachment_kind": ["receipt", "item"],"category_kind": ["expense", "income"],"friendship_status": ["pending", "accepted", "blocked"],"item_source": ["manual", "ocr"],"item_split_method": ["equal", "quantity", "amount"],"ocr_status": ["none", "pending", "done", "failed"],"split_method": ["equal", "exact", "percent", "by_item"],"txn_type": ["expense", "income", "transfer", "settlement", "opening"]
           }
         }
 } as const

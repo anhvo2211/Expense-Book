@@ -6,12 +6,12 @@ export interface CategoryOption {
   label: string;
 }
 
-/** The user's own categories (each user has their own editable list). */
-export function useCategories() {
+/** The user's own categories of one kind (each user has their own editable lists). */
+export function useCategories(kind: "expense" | "income" = "expense") {
   return useAsync(async () => {
-    const rows = unwrap(await supabase.from("categories").select("category_id, name").order("name"));
+    const rows = unwrap(await supabase.from("categories").select("category_id, name").eq("kind", kind).order("name"));
     return rows.map((r): CategoryOption => ({ category_id: r.category_id, label: r.name }));
-  }, []);
+  }, [kind]);
 }
 
 export interface SharePreview {

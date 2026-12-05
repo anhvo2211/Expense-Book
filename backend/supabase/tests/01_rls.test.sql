@@ -50,7 +50,7 @@ select is((select count(*)::int from public.transaction_places), 0, 'Eve cannot 
 select is((select count(*)::int from public.profiles), 1, 'Eve sees only her own profile');
 select is((select count(*)::int from public.account_types where user_id is not null), 0, 'Eve cannot read Alice''s custom types');
 select is((select count(*)::int from public.categories where user_id = 'aaaaaaaa-0000-0000-0000-000000000001'), 0, 'Eve cannot read Alice''s categories');
-select is((select count(*)::int from public.categories), 8, 'Eve sees only her own default categories');
+select is((select count(*)::int from public.categories where kind = 'expense'), 8, 'Eve sees only her own default categories');
 select is((select count(*)::int from public.v_my_expenses), 0, 'Eve''s expense view is empty');
 select is((select count(*)::int from public.v_account_balances), 0, 'Eve''s balance view is empty');
 

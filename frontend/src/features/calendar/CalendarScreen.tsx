@@ -11,8 +11,6 @@ import { DaySheet } from "./DaySheet";
 import { TransactionRow, matchesSearch, useMonthTransactions, type MyTransaction } from "./transactions";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-// Light red tints for how much was spent; light enough that the red and green amounts stay readable.
-const SHADES = [colors.white, "#FDF0EF", "#FADCD9", "#F6C4BF", "#F0A8A1"];
 
 export default function CalendarScreen() {
   const currency = useCurrency();
@@ -48,7 +46,8 @@ export default function CalendarScreen() {
 
   const byDay = useMemo(() => new Map((days.data ?? []).map((d) => [d.occurred_on, d.my_spending])), [days.data]);
   const incomeByDay = useMemo(() => new Map((days.data ?? []).map((d) => [d.occurred_on, d.my_income])), [days.data]);
-  const max = Math.max(0, ...byDay.values());
+  // Days with a transfer show a black 0.00: money moved between accounts, nothing spent or earned.
+  const transferDays = useMemo(() => new Set(allTx.filter((t) => t.txn_type === "transfer").map((t) => t.occurred_on)), [allTx]);
 
   // 6x7 grid starting on the Sunday on or before the 1st
   const cells = useMemo(() => {
@@ -62,10 +61,6 @@ export default function CalendarScreen() {
     });
   }, [month]);
 
-  function shade(amount: number | undefined): string {
-    if (!amount || max <= 0) return SHADES[0];
-    return SHADES[Math.min(4, 1 + Math.floor((amount / max) * 3.999))];
-  }
 
   return (
     <Screen refreshing={days.loading} onRefresh={() => (days.reload(), monthTx.reload(), month_total.reload())}>
@@ -110,7 +105,7 @@ export default function CalendarScreen() {
                   style={{
                     flex: 1,
                     borderRadius: radius.sm,
-                    backgroundColor: inMonth ? shade(amount) : colors.white,
+                    backgroundColor: colors.white,
                     borderWidth: isSel ? 2 : 0,
                     borderColor: colors.primary,
                     alignItems: "center",
@@ -129,17 +124,15 @@ export default function CalendarScreen() {
                       +{earned.toFixed(2)}
                     </Text>
                   ) : null}
+                  {transferDays.has(iso) ? (
+                    <Text style={{ fontSize: 9, fontWeight: "600", color: colors.text }} numberOfLines={1}>
+                      0.00
+                    </Text>
+                  ) : null}
                 </View>
               </Pressable>
             );
           })}
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, justifyContent: "flex-end", marginTop: 6 }}>
-          <Muted>Less</Muted>
-          {SHADES.slice(1).map((c) => (
-            <View key={c} style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: c }} />
-          ))}
-          <Muted>More</Muted>
         </View>
       </View>
 

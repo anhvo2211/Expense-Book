@@ -9,9 +9,9 @@ insert into auth.users (id, email) values
 
 -- Sign-up seeds the defaults ----------------------------------------------------------
 select results_eq(
-  $$ select name from public.categories where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' order by name $$,
+  $$ select name from public.categories where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and kind = 'expense' order by name $$,
   $$ values ('Bills'), ('Entertainment'), ('Food'), ('Health'), ('Other'), ('Shopping'), ('Transport'), ('Travel') $$,
-  'a new user gets the default categories');
+  'a new user gets the default expense categories');
 select is((select count(*)::int from public.categories where user_id is null), 0, 'there are no shared built-in categories');
 select hasnt_column('public', 'categories', 'parent_id', 'categories are flat: no subcategories');
 select is((select count(*)::int from public.categories c join public.profiles p using (user_id) where p.is_guest), 0, 'guests get no categories');
@@ -51,7 +51,7 @@ select throws_ok(
   '42501', null, 'Eve cannot add a category for Alice');
 delete from public.categories where user_id = 'aaaaaaaa-0000-0000-0000-000000000001';
 reset role;
-select is((select count(*)::int from public.categories where user_id = 'aaaaaaaa-0000-0000-0000-000000000001'), 8,
+select is((select count(*)::int from public.categories where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and kind = 'expense'), 8,
   'Eve''s delete removed none of Alice''s categories');
 
 -- Nor put one on an expense ----------------------------------------------------------------

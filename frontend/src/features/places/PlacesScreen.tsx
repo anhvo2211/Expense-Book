@@ -1,14 +1,10 @@
 import { useState } from "react";
-import { useCurrency } from "@/features/auth/AuthProvider";
-import { formatShortDate } from "@/lib/dates";
-import { formatMoney } from "@/lib/money";
 import { supabase } from "@/lib/supabase";
 import { unwrap, useAsync } from "@/lib/useAsync";
-import { Avatar, Empty, ErrorText, Field, ListRow, Muted, Screen } from "@/ui/components";
+import { Avatar, Empty, ErrorText, Field, ListRow, Screen } from "@/ui/components";
 
-/** Restaurants and stores where the user has had expenses, most recent first. */
+/** Restaurants and stores where the user has had expenses, most recent first (names only). */
 export default function PlacesScreen() {
-  const currency = useCurrency();
   const [search, setSearch] = useState("");
   const places = useAsync(
     async () => unwrap(await supabase.from("v_my_places").select("*").order("last_visit", { ascending: false }).order("name")),
@@ -28,14 +24,9 @@ export default function PlacesScreen() {
           key={p.merchant_id}
           left={<Avatar name={p.name ?? "?"} />}
           title={p.name ?? ""}
-          subtitle={[p.address, `${p.visits} ${p.visits === 1 ? "visit" : "visits"}`, p.last_visit ? `last ${formatShortDate(p.last_visit)}` : null]
-            .filter(Boolean)
-            .join(" · ")}
-          right={formatMoney(p.my_spent, p.currency ?? currency)}
           last={i === list.length - 1}
         />
       ))}
-      <Muted>Amounts are your share of what was spent at each place.</Muted>
     </Screen>
   );
 }

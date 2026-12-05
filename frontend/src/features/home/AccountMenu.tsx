@@ -10,7 +10,6 @@ const LINKS: { title: string; subtitle: string; href: Href }[] = [
   { title: "Places", subtitle: "Restaurants and stores you have spent at", href: "/places" },
   { title: "Categories", subtitle: "Your spending categories", href: "/categories" },
   { title: "Friends", subtitle: "People you split bills with", href: "/friends" },
-  { title: "Transfer between accounts", subtitle: "Move money or pay a card bill", href: "/transfer" },
 ];
 
 /** The menu behind the avatar on Home: who is signed in, shortcuts, and Log out. */

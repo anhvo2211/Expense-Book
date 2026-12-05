@@ -5,22 +5,16 @@ import { useCurrency } from "@/features/auth/AuthProvider";
 import { todayIso } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { unwrap, useAsync } from "@/lib/useAsync";
-import { errorMessage, supabase, type Enums } from "@/lib/supabase";
-import { Button, Card, ErrorText, Field, LinkText, ListRow, Muted, Screen, SectionTitle, Segmented } from "@/ui/components";
+import { errorMessage, supabase } from "@/lib/supabase";
+import { Button, Card, ErrorText, LinkText, ListRow, Muted, Screen, SectionTitle } from "@/ui/components";
 import { colors } from "@/ui/theme";
-import { accountMeta, useAccountTypes, useAccounts, type AccountBalance } from "./queries";
+import { accountMeta, useAccounts, type AccountBalance } from "./queries";
 
 export default function AccountsScreen() {
   const currency = useCurrency();
-  const [showArchived, setShowArchived] = useState(false);
-  const accounts = useAccounts({ includeArchived: showArchived });
-  const types = useAccountTypes();
+  const accounts = useAccounts();
   const [error, setError] = useState<string | null>(null);
 
-  const [typeName, setTypeName] = useState("");
-  const [typeNature, setTypeNature] = useState<Enums<"account_nature">>("asset");
-  const [addingType, setAddingType] = useState(false);
-  const [busy, setBusy] = useState(false);
 
   // Totals come from SQL (home-currency accounts only); the app never adds money up.
   const totals = useAsync(async () => unwrap(await supabase.rpc("get_home_summary", { p_today: todayIso() }).single()), []);
@@ -48,17 +42,6 @@ export default function AccountsScreen() {
     });
     buttons.push({ text: "Cancel", style: "cancel" });
     Alert.alert(a.name ?? "Account", "An account can be archived once its balance is 0.", buttons);
-  }
-
-  async function addType() {
-    setBusy(true);
-    setError(null);
-    const { error } = await supabase.rpc("create_account_type", { p_name: typeName, p_nature: typeNature });
-    setBusy(false);
-    if (error) return setError(errorMessage(error));
-    setTypeName("");
-    setAddingType(false);
-    types.reload();
   }
 
   function section(title: string, rows: AccountBalance[]) {
@@ -105,31 +88,6 @@ export default function AccountsScreen() {
       <ErrorText>{error ?? accounts.error}</ErrorText>
       {section("Assets", list.filter((a) => a.nature === "asset"))}
       {section("Liabilities", list.filter((a) => a.nature === "liability"))}
-      <LinkText onPress={() => setShowArchived((v) => !v)}>{showArchived ? "Hide archived" : "Show archived"}</LinkText>
-
-      <SectionTitle right={<LinkText onPress={() => setAddingType((v) => !v)}>{addingType ? "Cancel" : "+ Custom type"}</LinkText>}>
-        Account types
-      </SectionTitle>
-      {addingType && (
-        <Card>
-          <Field label="Type name" value={typeName} onChangeText={setTypeName} placeholder="Gift Card" />
-          <Segmented
-            options={[
-              { value: "asset", label: "Asset (money I have)" },
-              { value: "liability", label: "Liability (money I owe)" },
-            ]}
-            value={typeNature}
-            onChange={setTypeNature}
-            small
-          />
-          <Button title="Add type" onPress={addType} busy={busy} disabled={!typeName.trim()} />
-        </Card>
-      )}
-      <View>
-        {(types.data ?? []).map((t, i, all) => (
-          <ListRow key={t.account_type_id} title={t.name} subtitle={`${t.user_id ? "custom" : "built-in"} · ${t.nature}`} last={i === all.length - 1} />
-        ))}
-      </View>
       <Muted>Tap an account to make it your default wallet or archive it. An account can be archived once its balance is $0.00.</Muted>
     </Screen>
   );
