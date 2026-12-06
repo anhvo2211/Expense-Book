@@ -1,11 +1,13 @@
 import { Text, View } from "react-native";
 import { useCurrency } from "@/features/auth/AuthProvider";
+import { useCategories } from "@/features/expenses/queries";
 import { monthName } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { supabase } from "@/lib/supabase";
 import { unwrap, useAsync } from "@/lib/useAsync";
 import { Card, Empty, ErrorText, Muted, SectionTitle } from "@/ui/components";
 import { colors, SERIES, SERIES_OTHER } from "@/ui/theme";
+import { PieChart } from "./PieChart";
 
 /**
  * This month at a glance: headline numbers and where the money went by
@@ -16,11 +18,20 @@ export function Dashboard({ today, reloadKey }: { today: string; reloadKey: numb
   const currency = useCurrency();
   const money = (n: number | null | undefined) => formatMoney(n, currency);
   const stats = useAsync(async () => unwrap(await supabase.rpc("get_month_stats", { p_month: today, p_today: today }).single()), [today, reloadKey]);
+  const categories = useCategories("expense");
   const breakdown = useAsync(async () => unwrap(await supabase.rpc("get_category_breakdown", { p_month: today })), [today, reloadKey]);
 
   const st = stats.data;
   const rows = breakdown.data ?? [];
-  const maxPct = Math.max(0, ...rows.map((r) => r.pct ?? 0)); // the longest bar; scaling for display only
+  // A category keeps its color whatever its rank or month: slots go by category id, in a
+  // fixed order, never cycled. "Other", uncategorized, and anything past slot 8 are gray.
+  const slotOf = new Map(
+    [...(categories.data ?? [])].sort((a, b) => a.category_id - b.category_id).map((c, i) => [c.category_id, i] as const),
+  );
+  const colorOf = (r: { category_id: number | null }) => {
+    const slot = r.category_id === null ? undefined : slotOf.get(r.category_id);
+    return slot !== undefined && slot < SERIES.length ? SERIES[slot] : SERIES_OTHER;
+  };
   const month = monthName(new Date(`${today}T12:00:00`));
   const change = st?.change_pct;
 
@@ -52,35 +63,29 @@ export function Dashboard({ today, reloadKey }: { today: string; reloadKey: numb
           <Empty>No spending yet this month.</Empty>
         ) : (
           <>
-            {/* Ranked horizontal bars, largest first, one hue: bars on one baseline compare
-                more exactly than slices. Each bar's length is relative to the largest category. */}
-            <View style={{ gap: 12 }} accessibilityLabel={`Spending by category: ${rows.map((r) => `${r.name} ${r.pct}%`).join(", ")}`}>
+            <View style={{ alignItems: "center" }}>
+              <PieChart
+                slices={rows.map((r) => ({ key: `${r.category_id}-${r.name}`, pct: r.pct ?? 0, color: colorOf(r) }))}
+                label={`Spending by category: ${rows.map((r) => `${r.name} ${r.pct}%`).join(", ")}`}
+              />
+            </View>
+            {/* The legend: a swatch per row, with the figures the pie cannot show exactly. */}
+            <View style={{ gap: 10 }}>
               {rows.map((r) => (
-                <View key={`${r.category_id}-${r.name}`} style={{ gap: 4 }}>
-                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-                    <Text style={{ flex: 1, color: colors.text, fontSize: 15 }} numberOfLines={1}>
-                      {r.name}
-                    </Text>
-                    <Text style={{ color: colors.text, fontWeight: "600", fontVariant: ["tabular-nums"] }}>{money(r.amount)}</Text>
-                    <Text style={{ width: 52, textAlign: "right", color: colors.muted, fontVariant: ["tabular-nums"] }}>{r.pct}%</Text>
-                  </View>
-                  <View style={{ height: 8, flexDirection: "row" }}>
-                    <View
-                      style={{
-                        width: `${maxPct > 0 ? Math.max(((r.pct ?? 0) / maxPct) * 100, 1) : 0}%`,
-                        backgroundColor: r.category_id === null && r.name === "Other" ? SERIES_OTHER : SERIES[0],
-                        borderTopRightRadius: 4,
-                        borderBottomRightRadius: 4,
-                      }}
-                    />
-                  </View>
+                <View key={`${r.category_id}-${r.name}`} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: colorOf(r) }} />
+                  <Text style={{ flex: 1, color: colors.text, fontSize: 15 }} numberOfLines={1}>
+                    {r.name}
+                  </Text>
+                  <Text style={{ color: colors.text, fontWeight: "600", fontVariant: ["tabular-nums"] }}>{money(r.amount)}</Text>
+                  <Text style={{ width: 52, textAlign: "right", color: colors.muted, fontVariant: ["tabular-nums"] }}>{r.pct}%</Text>
                 </View>
               ))}
             </View>
           </>
         )}
       </Card>
-      <ErrorText>{stats.error ?? breakdown.error}</ErrorText>
+      <ErrorText>{stats.error ?? breakdown.error ?? categories.error}</ErrorText>
     </View>
   );
 }
