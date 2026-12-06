@@ -94,7 +94,7 @@ export default function ShareScreen() {
   async function save() {
     setBusy(true);
     setError(null);
-    const { data, error } = await supabase.rpc("create_expense", {
+    const { error } = await supabase.rpc("create_expense", {
       p_occurred_on: draft.date,
       p_paid_by: payer,
       p_account_id: payer === me ? (accountId ?? undefined) : undefined,
@@ -110,8 +110,9 @@ export default function ShareScreen() {
     setBusy(false);
     if (error) return setError(errorMessage(error));
     setDraft(emptyDraft());
+    // Close the scan steps and go back to the calendar, which reloads and shows the new expense.
     router.dismissAll();
-    router.push(`/expense/${data}`);
+    router.navigate("/calendar");
   }
 
   const payerName = nameOf(payer);
@@ -123,7 +124,7 @@ export default function ShareScreen() {
     <Screen
       title={`Split ${placesLabel(draft.places) || "receipt"}`}
       back
-      footer={<Button title={`Save expense · ${formatMoney(centsToAmount(t.totalCents), currency)}`} onPress={save} busy={busy} disabled={!canSave} />}
+      footer={<Button title={`Save · ${formatMoney(centsToAmount(t.totalCents), currency)}`} onPress={save} busy={busy} disabled={!canSave} />}
     >
       <Steps at={2} />
       <Muted>Every item is yours unless you add friends to it. With more than one person, split it equally, by quantity or by amount.</Muted>

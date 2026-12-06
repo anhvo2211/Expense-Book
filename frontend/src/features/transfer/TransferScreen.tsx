@@ -51,12 +51,13 @@ export default function TransferScreen() {
     });
     setBusy(false);
     if (error) return setError(errorMessage(error));
-    if (router.canGoBack()) router.back();
-    else router.replace("/calendar");
+    // Back to the calendar, which reloads and shows the new transaction.
+    router.dismissAll();
+    router.navigate("/calendar");
   }
 
   return (
-    <Screen title="Transfer" back footer={<Button title="Confirm transfer" onPress={confirm} busy={busy} disabled={!valid} />}>
+    <Screen title="Transfer" back footer={<Button title="Save" onPress={confirm} busy={busy} disabled={!valid} />}>
       <Field label="Amount" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" style={{ fontSize: 28, fontWeight: "700" }} />
       <SectionTitle>From</SectionTitle>
       <AccountPicker accounts={list} selected={from} disabledId={to} onSelect={setFrom} currency={currency} />

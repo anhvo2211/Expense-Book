@@ -5,7 +5,7 @@ import { addMonths, formatLongDate, monthName, monthTitle, toIsoDate } from "@/l
 import { formatMoney } from "@/lib/money";
 import { supabase } from "@/lib/supabase";
 import { unwrap, useAsync } from "@/lib/useAsync";
-import { Card, Empty, ErrorText, Field, Muted, Screen, SectionTitle } from "@/ui/components";
+import { Empty, ErrorText, Field, Screen, SectionTitle } from "@/ui/components";
 import { colors, radius } from "@/ui/theme";
 import { DaySheet } from "./DaySheet";
 import { TransactionRow, matchesSearch, useMonthTransactions, type MyTransaction } from "./transactions";
@@ -20,10 +20,6 @@ export default function CalendarScreen() {
   const monthIso = toIsoDate(month);
 
   const days = useAsync(async () => unwrap(await supabase.rpc("get_calendar_month", { p_month: monthIso })), [monthIso]);
-  const month_total = useAsync(
-    async () => unwrap(await supabase.rpc("get_month_total", { p_month: monthIso })),
-    [monthIso],
-  );
   const monthTx = useMonthTransactions(month);
   const allTx = useMemo(() => monthTx.data ?? [], [monthTx.data]);
   const dayTx = useMemo(() => allTx.filter((t) => t.occurred_on === selected), [allTx, selected]);
@@ -63,7 +59,7 @@ export default function CalendarScreen() {
 
 
   return (
-    <Screen refreshing={days.loading} onRefresh={() => (days.reload(), monthTx.reload(), month_total.reload())}>
+    <Screen refreshing={days.loading} onRefresh={() => (days.reload(), monthTx.reload())}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <Pressable onPress={() => setMonth((m) => addMonths(m, -1))} hitSlop={12} accessibilityLabel="Previous month">
           <Text style={{ fontSize: 28, color: colors.text }}>‹</Text>
@@ -73,11 +69,7 @@ export default function CalendarScreen() {
           <Text style={{ fontSize: 28, color: colors.text }}>›</Text>
         </Pressable>
       </View>
-      <Card style={{ backgroundColor: colors.soft, borderColor: colors.soft }}>
-        <Muted>My spending this month</Muted>
-        <Text style={{ fontSize: 24, fontWeight: "700", color: colors.text }}>{formatMoney(month_total.data, currency)}</Text>
-      </Card>
-      <ErrorText>{days.error ?? month_total.error ?? monthTx.error}</ErrorText>
+      <ErrorText>{days.error ?? monthTx.error}</ErrorText>
 
       <View>
         <View style={{ flexDirection: "row" }}>
