@@ -1,4 +1,4 @@
--- Account types and wallets: create_account_type, create_wallet, set_default_account, archive_account.
+-- Account types and wallets: create_account_type, create_wallet, set_default_account (archiving was removed).
 begin;
 create extension if not exists pgtap with schema extensions;
 select plan(22);
@@ -48,16 +48,14 @@ set local role authenticated;
 select throws_ok($$ select public.create_wallet('Stolen', current_setting('test.gift_type')::bigint) $$,
   '22023', null, 'cannot use another user''s custom type');
 
--- set_default_account and archive_account ---------------------------------------
+-- set_default_account; no archiving ---------------------------------------------
 select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-000000000001"}', true);
 select throws_ok($$ select public.set_default_account((select account_id from public.accounts where name = 'Visa')) $$,
   '22023', null, 'default wallet must be an asset');
-select throws_ok($$ select public.archive_account((select account_id from public.accounts where name = 'Debit')) $$,
-  '22023', null, 'cannot archive an account with a balance');
+select hasnt_function('public', 'archive_account', 'archiving accounts was removed');
 select lives_ok($$ select public.create_wallet('Empty', (select account_type_id from public.account_types where name = 'Cash')) $$,
   'wallet with zero opening has no opening transaction');
-select lives_ok($$ select public.archive_account((select account_id from public.accounts where name = 'Empty')) $$,
-  'archive at zero balance');
+select hasnt_column('public', 'accounts', 'is_archived', 'accounts have no archived flag');
 
 -- unauthenticated ----------------------------------------------------------------
 select set_config('request.jwt.claims', '', true);

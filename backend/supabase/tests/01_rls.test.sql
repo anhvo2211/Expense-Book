@@ -60,7 +60,7 @@ select throws_ok(
      values ('expense', 'eeeeeeee-0000-0000-0000-000000000005', 'eeeeeeee-0000-0000-0000-000000000005', current_date, 1) $$,
   '42501', null, 'authenticated cannot insert transactions directly');
 select throws_ok(
-  $$ update public.accounts set is_archived = true $$,
+  $$ update public.accounts set name = 'Hacked' $$,
   '42501', null, 'authenticated cannot update accounts directly');
 select throws_ok(
   $$ insert into public.attachments (uploaded_by, storage_path)

@@ -57,14 +57,14 @@ isOneToOne: false
                   ]
                 },"accounts": {
                   Row: {
-                    "account_id": number,"account_type_id": number | null,"created_at": string,"credit_limit": number | null,"currency": string,"is_archived": boolean,"is_default": boolean,"name": string,"updated_at": string,"user_id": string | null
+                    "account_id": number,"account_type_id": number | null,"created_at": string,"credit_limit": number | null,"currency": string,"is_default": boolean,"name": string,"updated_at": string,"user_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "account_id"?: never,"account_type_id"?: number | null,"created_at"?: string,"credit_limit"?: number | null,"currency"?: string,"is_archived"?: boolean,"is_default"?: boolean,"name": string,"updated_at"?: string,"user_id"?: string | null
+                    "account_id"?: never,"account_type_id"?: number | null,"created_at"?: string,"credit_limit"?: number | null,"currency"?: string,"is_default"?: boolean,"name": string,"updated_at"?: string,"user_id"?: string | null
                   }
                   Update: {
-                    "account_id"?: never,"account_type_id"?: number | null,"created_at"?: string,"credit_limit"?: number | null,"currency"?: string,"is_archived"?: boolean,"is_default"?: boolean,"name"?: string,"updated_at"?: string,"user_id"?: string | null
+                    "account_id"?: never,"account_type_id"?: number | null,"created_at"?: string,"credit_limit"?: number | null,"currency"?: string,"is_default"?: boolean,"name"?: string,"updated_at"?: string,"user_id"?: string | null
                   }
                   Relationships: [
                     {
@@ -728,7 +728,7 @@ isOneToOne: false
           Views: {
             "v_account_balances": {
                   Row: {
-                    "account_id": number,"account_type_id": number | null,"available_credit": number | null,"balance": number | null,"credit_limit": number | null,"currency": string,"display_amount": number | null,"icon": string | null,"is_archived": boolean,"is_default": boolean,"name": string,"nature": Database["public"]['Enums']["account_nature"],"sort_order": number,"type_name": string
+                    "account_id": number,"account_type_id": number | null,"available_credit": number | null,"balance": number | null,"credit_limit": number | null,"currency": string,"display_amount": number | null,"icon": string | null,"is_default": boolean,"name": string,"nature": Database["public"]['Enums']["account_nature"],"sort_order": number,"type_name": string
                   }
                   ComputedFields: never
                   Relationships: [
@@ -853,9 +853,6 @@ isOneToOne: false
           Functions: {
             "add_guest":
 { Args: { "p_display_name": string }; Returns: string
-                           },
-"archive_account":
-{ Args: { "p_account_id": number }; Returns: undefined
                            },
 "create_account_type":
 { Args: { "p_icon"?: string,"p_name": string,"p_nature": Database["public"]['Enums']["account_nature"] }; Returns: number

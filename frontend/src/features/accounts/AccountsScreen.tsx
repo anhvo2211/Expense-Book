@@ -29,20 +29,14 @@ export default function AccountsScreen() {
     totals.reload();
   }
 
+  // The one action on an account: make an asset account the default wallet.
   function openActions(a: AccountBalance) {
-    if (a.is_archived || a.account_id === null) return;
+    if (a.account_id === null || a.nature !== "asset" || a.is_default) return;
     const id = a.account_id;
-    const buttons: { text: string; style?: "cancel" | "destructive"; onPress?: () => void }[] = [];
-    if (a.nature === "asset" && !a.is_default) {
-      buttons.push({ text: "Make default wallet", onPress: () => run(() => supabase.rpc("set_default_account", { p_account_id: id })) });
-    }
-    buttons.push({
-      text: "Archive",
-      style: "destructive",
-      onPress: () => run(() => supabase.rpc("archive_account", { p_account_id: id })),
-    });
-    buttons.push({ text: "Cancel", style: "cancel" });
-    Alert.alert(a.name ?? "Account", "An account can be archived once its balance is 0.", buttons);
+    Alert.alert(a.name ?? "Account", "Make this your default wallet? Repayments from friends land there.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Make default wallet", onPress: () => run(() => supabase.rpc("set_default_account", { p_account_id: id })) },
+    ]);
   }
 
   function section(title: string, rows: AccountBalance[]) {
@@ -88,7 +82,7 @@ export default function AccountsScreen() {
       <ErrorText>{error ?? accounts.error}</ErrorText>
       {section("Assets", list.filter((a) => a.nature === "asset"))}
       {section("Liabilities", list.filter((a) => a.nature === "liability"))}
-      <Muted>Tap an account to make it your default wallet or archive it. An account can be archived once its balance is $0.00.</Muted>
+      <Muted>Tap a cash, debit or saving account to make it your default wallet.</Muted>
       <BudgetsSection />
     </Screen>
   );

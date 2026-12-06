@@ -83,7 +83,7 @@ flowchart TD
 | Friends | A friend is just a name (no account, no request to accept). Stored as a guest profile only the user can see | `add_guest` RPC |
 | Places | Names of the restaurants and stores the user has had expenses at, most recent first; searchable | `v_my_places` |
 | Income | Amount, where it came from (one of the user's income categories, picked from chips, with "+ Add" for a new one), an optional note, date, the account it went into, optional receipt photo (scanning it fills in empty fields) | `create_income` RPC: 1 transaction + 2 ledger entries (account +X, External -X); never spending |
-| Accounts (own tab) | Lists asset and liability accounts with balances; starts transfers; adds, renames or archives accounts; creates custom types, each marked asset or liability | `create_wallet`, `create_account_type`, `archive_account` (only at zero balance) |
+| Accounts (own tab) | Lists asset and liability accounts with balances; starts transfers; adds or renames accounts and picks the default wallet (accounts are never archived or hidden); creates custom types, each marked asset or liability | `create_wallet`, `create_account_type`, `set_default_account` |
 | Add expense | Amount, one or more places, category, wallet, date (prefilled when started from a calendar day), optional scan and split | `create_expense` RPC: 1 transaction, items, item splits, expense splits, ledger entries, all in one database transaction |
 | Calendar | Month grid with no shading (no month-total box; the month's spending is on Home). Saving an expense, income or transfer started here returns to the calendar, which shows it. Each day shows its spending in red ("-30.00"), its income in green ("+1250.50"), and a black "0.00" when money was transferred between accounts that day, all to 2 decimals. Tapping a day opens a bottom sheet with "+ Log transaction" and every transaction of that day; "+ Log transaction" asks Expense, Income or Transfer, each dated that day. Expense starts the scan flow (take or choose a receipt photo, or enter items by hand); Income and Transfer have an optional receipt photo. In the lists, expenses are red with "-", income green with "+", transfers neutral. Below the grid, the whole month's transactions, grouped by day, with a search over place, description, category, account, payer, type and amount (search only filters rows; amounts come from SQL) | Read-only: calendar query (section 8) and `v_my_transactions` |
 | Transfer | Pick from and to account (own accounts), amount, note, date, optional receipt photo. Paying a credit card bill or repaying an Owe account is a transfer | `create_transfer` RPC: 1 transaction + 2 ledger entries (-X, +X); not counted as spending |
@@ -236,7 +236,6 @@ create table public.accounts (
   currency        char(3) not null default 'USD',
   credit_limit    numeric(12,2) check (credit_limit is null or credit_limit > 0),  -- credit cards only
   is_default      boolean not null default false,
-  is_archived     boolean not null default false,
   created_at      timestamptz not null default now(),
   unique nulls not distinct (user_id, name),
   check ((user_id is null) = (account_type_id is null))
@@ -365,7 +364,6 @@ Sixteen tables. `transaction_places` replaced `transactions.merchant_id` so a pl
 | An account uses a built-in type or one of its owner's own types | Checked in `create_wallet` (cross-row rule) |
 | The default wallet is an asset account | Checked in `create_wallet` and `set_default_account` |
 | Only credit-card-style accounts have a credit limit | Checked in `create_wallet`: `credit_limit` requires a liability type |
-| An account is archived only at zero balance | Checked in `archive_account` |
 | Transfers stay in one currency | Checked inside `create_transfer` and `settle_up` |
 
 ```sql
@@ -485,7 +483,6 @@ create policy "owners read their entries" on public.ledger_entries
 | `create_account_type(name, nature, icon)` | account_types | Name unique per user; nature is asset or liability |
 | `create_wallets(wallets, occurred_on)` | as `create_wallet`, for each; account_types for a new custom category | Setup and Add account: 1 to 20 wallets, all or nothing; each validated by `create_wallet`. Each element gives `account_type_id`, or `type_name` + `nature`: a name the caller already has (or a built-in, case-insensitive) is reused if the nature matches, otherwise the category is created in the same transaction |
 | `create_wallet(name, account_type_id, opening_balance, credit_limit)` | accounts, transactions, ledger_entries | Type is built-in or the caller's own; a liability's opening balance is the amount owed and is stored negative; `credit_limit` only for liabilities; the first asset account becomes the default |
-| `archive_account(account_id)` | accounts | Owner only; balance must be 0 |
 | `create_expense(...)` | merchants, transactions, transaction_items, item_splits, expense_splits, ledger_entries, attachments link | Caller is the payer or in the split; attachment belongs to caller; totals add up; every person is a friend or group member |
 | `create_transfer(from_account, to_account, amount, occurred_on, note, attachment_id)` | transactions, ledger_entries, attachments link | Both accounts owned by caller, same currency, amount > 0; the photo is the caller's and not yet linked |
 | `create_income(account_id, amount, occurred_on, description, attachment_id, category_id)` | transactions, ledger_entries, attachments link | Account owned by caller and active, amount > 0; the category is one of the caller's income categories; the photo is the caller's and not yet linked |
@@ -586,7 +583,7 @@ select a.account_id, a.name, t.name as type_name, t.nature,
 from public.accounts a
 join public.account_types t on t.account_type_id = a.account_type_id
 left join public.ledger_entries e on e.account_id = a.account_id
-where a.user_id = (select auth.uid()) and not a.is_archived
+where a.user_id = (select auth.uid())
 group by a.account_id, a.name, t.name, t.nature, a.credit_limit
 order by t.sort_order, a.name;
 ```

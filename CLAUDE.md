@@ -114,7 +114,7 @@ npx expo install <package>     # not npm install: picks SDK-compatible versions
   - A liability's ledger balance is negative (money owed), so net worth is just `sum(amount)` over all of a user's accounts.
   - Never store flipped signs or use `abs()` in stored data. Flip the sign only for display.
   - Paying a credit card bill or repaying an Owe account is a `transfer`, never an `expense`, so spending is not counted twice.
-  - An account can be archived only when its balance is 0, so archived accounts never hide debt.
+  - Accounts are never archived or hidden (archiving was removed), so no account can hide debt.
 - **Debts are derived** from `expense_splits` minus `settlements` (`v_pairwise_balances`). Never store a "who owes whom" total.
 - **`item_splits` is the input** (who shares each item). **`expense_splits` is the output** (each person's rounded share, frozen at save). Shares are rounded by largest remainder so they sum exactly to the total.
 

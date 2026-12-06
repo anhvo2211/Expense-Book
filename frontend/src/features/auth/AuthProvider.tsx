@@ -61,8 +61,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then(({ data }) => setProfile(data));
   }, [userId]);
 
-  // Whether setup is needed is derived from the data (no accounts at all,
-  // archived ones included), so there is no flag to keep in step.
+  // Whether setup is needed is derived from the data (no accounts at all),
+  // so there is no flag to keep in step.
   const [setupFor, setSetupFor] = useState<SetupState | null>(null);
   useEffect(() => {
     if (!userId) return;
