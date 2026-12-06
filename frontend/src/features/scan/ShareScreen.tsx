@@ -5,34 +5,14 @@ import { useCurrency, useUserId } from "@/features/auth/AuthProvider";
 import { AccountPicker } from "@/features/accounts/AccountPicker";
 import { useAccounts } from "@/features/accounts/queries";
 import { splittable, useFriends } from "@/features/balances/queries";
-import { placesLabel, placesPayload } from "@/features/expenses/places";
+import { placesLabel } from "@/features/expenses/places";
 import { previewShares, type ExpenseItemInput, type SharePreview } from "@/features/expenses/queries";
 import { centsToAmount, formatCents, formatMoney, parseCents } from "@/lib/money";
-import { errorMessage, supabase } from "@/lib/supabase";
+import { errorMessage } from "@/lib/supabase";
 import { Button, Chip, ChipRow, ErrorText, ListRow, Muted, Screen, SectionTitle, Segmented, styles as ui } from "@/ui/components";
 import { colors, radius } from "@/ui/theme";
-import { checkSplit, draftTotals, emptyDraft, itemDiscountCents, itemLineCents, ME, parseQty, useDraft, type DraftItem, type SplitBy } from "./draft";
+import { checkSplit, draftFriends, draftPayer, draftTotals, itemLineCents, ME, toItemInput, useDraft, type DraftItem, type SplitBy } from "./draft";
 import { Steps } from "./ReviewScreen";
-
-/** The item as create_expense / preview_expense_shares take it. */
-function toInput(i: DraftItem, me: string): ExpenseItemInput {
-  const id = (p: string) => (p === ME ? me : p);
-  const weighted = i.people.length > 1 && i.splitBy !== "equal";
-  return {
-    name: i.name.trim(),
-    quantity: parseQty(i.qty) ?? 1,
-    unit_price: centsToAmount(parseCents(i.price, { allowNegative: true }) ?? 0),
-    discount: centsToAmount(itemDiscountCents(i) ?? 0),
-    ...(i.confidence !== null ? { ocr_confidence: i.confidence } : {}),
-    split_by: weighted ? i.splitBy : "equal",
-    shared_with: weighted
-      ? i.people.map((p) => ({
-          user_id: id(p),
-          share: i.splitBy === "quantity" ? (parseQty(i.shares[p] ?? "") ?? 0) : centsToAmount(parseCents(i.shares[p] ?? "") ?? 0),
-        }))
-      : i.people.map(id),
-  };
-}
 
 export default function ShareScreen() {
   const me = useUserId();
@@ -49,10 +29,10 @@ export default function ShareScreen() {
   const t = draftTotals(draft);
   const checks = draft.items.map((i) => checkSplit(i, nameOf, (c) => formatCents(c, currency)));
   const allSplit = checks.every((c) => c.ok);
-  const items: ExpenseItemInput[] = useMemo(() => draft.items.map((i) => toInput(i, me)), [draft.items, me]);
+  const items: ExpenseItemInput[] = useMemo(() => draft.items.map((i) => toItemInput(i, me)), [draft.items, me]);
   // Everyone on any item (besides the user) can be the payer.
-  const people = useMemo(() => [...new Set(draft.items.flatMap((i) => i.people))].filter((p) => p !== ME), [draft.items]);
-  const payer = draft.payer && people.includes(draft.payer) ? draft.payer : me;
+  const people = draftFriends(draft);
+  const payer = draftPayer(draft, me);
 
   // Each preview remembers the input it was computed for, so a stale one is never shown.
   const [previewState, setPreviewState] = useState<{ key: string; shares: SharePreview[] } | null>(null);
@@ -60,8 +40,6 @@ export default function ShareScreen() {
   const canPreview = t.balanced && allSplit;
   const preview = canPreview && previewState?.key === previewKey ? previewState.shares : null;
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!canPreview) return;
@@ -91,28 +69,10 @@ export default function ShareScreen() {
     updateItem(item.key, { people: item.people.filter((p) => p !== id), shares });
   }
 
-  async function save() {
-    setBusy(true);
-    setError(null);
-    const { error } = await supabase.rpc("create_expense", {
-      p_occurred_on: draft.date,
-      p_paid_by: payer,
-      p_account_id: payer === me ? (accountId ?? undefined) : undefined,
-      p_merchant: placesPayload(draft.places),
-      p_category_id: draft.categoryId ?? undefined,
-      p_subtotal: centsToAmount(t.itemsCents),
-      p_tax: centsToAmount(t.taxCents),
-      p_tip: centsToAmount(t.tipCents),
-      p_total: centsToAmount(t.totalCents),
-      p_items: items as unknown as never,
-      p_attachment_id: draft.attachmentId ?? undefined,
-    });
-    setBusy(false);
-    if (error) return setError(errorMessage(error));
-    setDraft(emptyDraft());
-    // Close the scan steps and go back to the calendar, which reloads and shows the new expense.
-    router.dismissAll();
-    router.navigate("/calendar");
+  // Step 3 shows the whole expense before anything is saved; keep the chosen wallet in the draft.
+  function next() {
+    setDraft((d) => ({ ...d, accountId: payer === me ? accountId : d.accountId }));
+    router.push("/scan/overview");
   }
 
   const payerName = nameOf(payer);
@@ -124,7 +84,7 @@ export default function ShareScreen() {
     <Screen
       title={`Split ${placesLabel(draft.places) || "receipt"}`}
       back
-      footer={<Button title={`Save · ${formatMoney(centsToAmount(t.totalCents), currency)}`} onPress={save} busy={busy} disabled={!canSave} />}
+      footer={<Button title="Next: overview" onPress={next} disabled={!canSave} />}
     >
       <Steps at={2} />
       <Muted>Every item is yours unless you add friends to it. With more than one person, split it equally, by quantity or by amount.</Muted>
@@ -234,7 +194,7 @@ export default function ShareScreen() {
         })}
       </View>
       <Muted>Tax and tip are shared in proportion to each person’s items. Shares are rounded so they add up exactly to the total.</Muted>
-      <ErrorText>{error ?? previewError ?? friends.error ?? accounts.error}</ErrorText>
+      <ErrorText>{previewError ?? friends.error ?? accounts.error}</ErrorText>
     </Screen>
   );
 }

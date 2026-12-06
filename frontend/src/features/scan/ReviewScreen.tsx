@@ -9,10 +9,10 @@ import { colors, radius } from "@/ui/theme";
 import { blankItem, draftTotals, itemLineCents, LOW_CONFIDENCE, useDraft } from "./draft";
 import { ReceiptPhoto } from "./ReceiptPhoto";
 
-function Steps({ at }: { at: 1 | 2 }) {
+function Steps({ at }: { at: 1 | 2 | 3 }) {
   return (
     <View style={{ flexDirection: "row", gap: 8 }}>
-      {["Review", "Share", "Who paid"].map((s, i) => (
+      {["Review", "Share", "Overview"].map((s, i) => (
         <View key={s} style={{ flex: 1, alignItems: "center", gap: 4 }}>
           <View style={{ height: 4, alignSelf: "stretch", borderRadius: 2, backgroundColor: i + 1 <= at ? colors.primary : colors.border }} />
           <Text style={{ fontSize: 12, color: i + 1 <= at ? colors.primary : colors.muted, fontWeight: "600" }}>

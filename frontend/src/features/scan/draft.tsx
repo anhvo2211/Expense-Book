@@ -1,9 +1,10 @@
 // The receipt being reviewed and split, shared by the Review and Share screens.
 // Amounts are kept as the strings the user edits; sums use integer cents.
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
-import { centsToInput, lineCents, parseCents } from "@/lib/money";
+import { centsToAmount, centsToInput, lineCents, parseCents } from "@/lib/money";
 import { todayIso } from "@/lib/dates";
 import { newPlace, type PlaceDraft } from "@/features/expenses/places";
+import type { ExpenseItemInput } from "@/features/expenses/queries";
 
 /** Cells below this OCR confidence are highlighted (design.md section 4). */
 export const LOW_CONFIDENCE = 90;
@@ -207,6 +208,36 @@ export function draftTotals(d: ExpenseDraft): DraftTotals {
     totalCents: total ?? 0,
     balanced: valid && itemsCents + (tax ?? 0) + (tip ?? 0) === total,
   };
+}
+
+/** A draft item as create_expense / preview_expense_shares take it. */
+export function toItemInput(i: DraftItem, me: string): ExpenseItemInput {
+  const id = (p: string) => (p === ME ? me : p);
+  const weighted = i.people.length > 1 && i.splitBy !== "equal";
+  return {
+    name: i.name.trim(),
+    quantity: parseQty(i.qty) ?? 1,
+    unit_price: centsToAmount(parseCents(i.price, { allowNegative: true }) ?? 0),
+    discount: centsToAmount(itemDiscountCents(i) ?? 0),
+    ...(i.confidence !== null ? { ocr_confidence: i.confidence } : {}),
+    split_by: weighted ? i.splitBy : "equal",
+    shared_with: weighted
+      ? i.people.map((p) => ({
+          user_id: id(p),
+          share: i.splitBy === "quantity" ? (parseQty(i.shares[p] ?? "") ?? 0) : centsToAmount(parseCents(i.shares[p] ?? "") ?? 0),
+        }))
+      : i.people.map(id),
+  };
+}
+
+/** Friends on any item of the draft (the user excluded): the people who can be the payer. */
+export function draftFriends(d: ExpenseDraft): string[] {
+  return [...new Set(d.items.flatMap((i) => i.people))].filter((p) => p !== ME);
+}
+
+/** Who paid: the chosen friend if they are still on an item, otherwise the user. */
+export function draftPayer(d: ExpenseDraft, me: string): string {
+  return d.payer && draftFriends(d).includes(d.payer) ? d.payer : me;
 }
 
 interface DraftContextValue {

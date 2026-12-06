@@ -26,6 +26,7 @@ function RootStack() {
         <Stack.Screen name="scan/index" />
         <Stack.Screen name="scan/review" />
         <Stack.Screen name="scan/share" />
+        <Stack.Screen name="scan/overview" />
       </Stack.Protected>
       <Stack.Protected guard={!session}>
         <Stack.Screen name="sign-in" />
