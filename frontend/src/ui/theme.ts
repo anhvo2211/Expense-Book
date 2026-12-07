@@ -1,4 +1,4 @@
-// Colours taken from the "Spending Tracker App Screens" mockups.
+// Colours taken from the screen mockups in frontend/design/mockups.html.
 export const colors = {
   primary: "#1B66CC",
   primaryDark: "#124C9C",

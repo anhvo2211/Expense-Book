@@ -19,3 +19,4 @@ On a physical phone, use your computer's LAN IP in `EXPO_PUBLIC_SUPABASE_URL` in
 | `src/features/` | auth, home, accounts, calendar, expenses, scan, transfer, balances |
 | `src/lib/` | Supabase client, money and date helpers, `useAsync` |
 | `src/ui/` | theme and shared components |
+| `design/mockups.html` | the original screen mockups (open in a browser); the theme colours come from them |
