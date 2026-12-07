@@ -116,8 +116,10 @@ After any schema change: `supabase db reset`, `supabase test db`, then regenerat
 
 ## Roadmap
 
-1. ~~Database: schema, invariants, RLS, money functions, tests~~
-2. ~~Core app: auth, accounts, expenses, calendar, transfers~~
-3. ~~Receipt scanning~~
-4. ~~Sharing: friends, item splits, who paid, owe/owed, settle up~~
-5. Analytics: fake-data generator, `analytics` star schema refreshed by `pg_cron`, Insights tab and dashboard, then an AWS pipeline (Lambda, S3 Parquet, Athena)
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1. Database | Schema, invariants, RLS, money functions, pgTAP tests | Done |
+| 2. Core app | Auth, accounts, expenses, calendar, transfers, income, budgets | Done |
+| 3. Receipt scanning | Photo upload, OCR Edge Function, editable items table | Done |
+| 4. Sharing | Friends, item splits, who paid, owe/owed, settle up | Done |
+| 5. Analytics | Fake-data generator, `analytics` star schema refreshed by `pg_cron`, Insights tab and dashboard, then an AWS pipeline (Lambda, S3 Parquet, Athena) | Next |
